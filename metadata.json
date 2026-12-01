@@ -1,0 +1,6 @@
+{
+  "name": "The Juris Review",
+  "description": "A scholarly legal reading journal and AI-assisted case study companion for law students.",
+  "requestFramePermissions": ["microphone", "camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

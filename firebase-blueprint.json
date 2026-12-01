@@ -1,0 +1,884 @@
+{
+  "entities": {
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Student account profile, reading progress telemetry, study time streaks, bookmarks, and preferences.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID owning this account."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Student's display name."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Account email address (private to owner)."
+        },
+        "lawLevel": {
+          "type": "string",
+          "description": "Academic level or legal track (e.g., LL.B., Nigerian Law School, J.D., Practitioner)."
+        },
+        "country": {
+          "type": "string",
+          "description": "Student's country or jurisdiction (e.g., Nigeria, United Kingdom, United States, Worldwide)."
+        },
+        "role": {
+          "type": "string",
+          "enum": ["reader", "member", "founder"],
+          "description": "Account role tier verified on sign-in."
+        },
+        "roleGrantId": {
+          "type": "string",
+          "description": "SHA-256 hex ID referencing /roleGrants/{grantId} when account holds member or founder status."
+        },
+        "avatarUrl": {
+          "type": "string",
+          "maxLength": 90000,
+          "description": "Uploaded (compact JPEG data URL) or HTTPS profile picture URL for display across discussions and directories."
+        },
+        "isOnline": {
+          "type": "boolean",
+          "description": "Live presence state for private discussions and Founder users directory."
+        },
+        "lastSeenAtMs": {
+          "type": "integer",
+          "description": "Epoch milliseconds timestamp of user's last seen activity."
+        },
+        "dailyGoalMinutes": {
+          "type": "integer",
+          "description": "Daily legal reading target in minutes."
+        },
+        "blockedUids": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "List of UIDs blocked by this user."
+        },
+        "aiTier": {
+          "type": "string",
+          "enum": ["free", "pro"],
+          "description": "User's active AI quota tier (free = 15/day, pro = 100/day)."
+        },
+        "aiTierUpdatedAtMs": {
+          "type": "integer",
+          "description": "Epoch milliseconds timestamp when user AI subscription tier changed."
+        },
+        "bookmarkedIds": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "IDs of bookmarked articles."
+        },
+        "endorsedIds": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "IDs of endorsed articles."
+        },
+        "queuedIds": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "IDs of essays saved to the user's reading queue."
+        },
+        "readingProgress": {
+          "type": "object",
+          "description": "Map of articleId to completion percentage (0-100)."
+        },
+        "studySecondsByDate": {
+          "type": "object",
+          "description": "Map of YYYY-MM-DD local date string to cumulative study seconds."
+        },
+        "totalStudySeconds": {
+          "type": "integer",
+          "description": "Total cumulative study time in seconds."
+        },
+        "theme": {
+          "type": "string",
+          "enum": ["white", "dark", "paper"],
+          "description": "Preferred reader color theme."
+        },
+        "fontSize": {
+          "type": "string",
+          "enum": ["sm", "md", "lg"],
+          "description": "Preferred reader typography scale."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Account creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last account sync timestamp."
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "email",
+        "lawLevel",
+        "dailyGoalMinutes",
+        "bookmarkedIds",
+        "endorsedIds",
+        "readingProgress",
+        "studySecondsByDate",
+        "totalStudySeconds",
+        "theme",
+        "fontSize",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "MarginNoteDoc": {
+      "title": "MarginNoteDoc",
+      "description": "Student's highlighted passage note or saved AI explanation.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "uid": { "type": "string" },
+        "articleId": { "type": "string" },
+        "excerpt": { "type": "string" },
+        "note": { "type": "string" },
+        "aiSummary": { "type": "string" },
+        "createdAtLabel": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "uid",
+        "articleId",
+        "excerpt",
+        "note",
+        "createdAtLabel",
+        "createdAt"
+      ]
+    },
+    "CustomArticleDoc": {
+      "title": "CustomArticleDoc",
+      "description": "Student-imported case opinion or syllabus reading.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "uid": { "type": "string" },
+        "title": { "type": "string" },
+        "citation": { "type": "string" },
+        "author": { "type": "string" },
+        "rawText": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "uid",
+        "title",
+        "citation",
+        "author",
+        "rawText",
+        "createdAt"
+      ]
+    },
+    "AiChatSessionDoc": {
+      "title": "AiChatSessionDoc",
+      "description": "Saved AI research and study chat session belonging to a signed-in student.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "uid": { "type": "string" },
+        "title": { "type": "string" },
+        "mode": { "type": "string", "enum": ["research", "chat"] },
+        "articleId": { "type": "string" },
+        "articleTitle": { "type": "string" },
+        "messages": {
+          "type": "array",
+          "items": { "type": "object" }
+        },
+        "createdAtLabel": { "type": "string" },
+        "updatedAtLabel": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "uid",
+        "title",
+        "mode",
+        "messages",
+        "createdAtLabel",
+        "updatedAtLabel",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "FlashcardDoc": {
+      "title": "FlashcardDoc",
+      "description": "Student-created legal flashcard saved from an article selection or study desk for active-recall quizzing.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "uid": { "type": "string" },
+        "term": { "type": "string" },
+        "definition": { "type": "string" },
+        "example": { "type": "string" },
+        "articleId": { "type": "string" },
+        "articleTitle": { "type": "string" },
+        "subject": { "type": "string" },
+        "timesReviewed": { "type": "integer" },
+        "timesCorrect": { "type": "integer" },
+        "mastered": { "type": "boolean" },
+        "createdAtLabel": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "uid",
+        "term",
+        "definition",
+        "subject",
+        "timesReviewed",
+        "timesCorrect",
+        "mastered",
+        "createdAtLabel",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "DiscussionThreadDoc": {
+      "title": "DiscussionThreadDoc",
+      "description": "Peer legal discussion thread created by a verified/signed-in member without PII.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "title": { "type": "string" },
+        "body": { "type": "string" },
+        "category": { "type": "string" },
+        "creatorUid": { "type": "string" },
+        "creatorName": { "type": "string" },
+        "creatorTrack": { "type": "string" },
+        "creatorCountry": { "type": "string" },
+        "replyCount": { "type": "integer" },
+        "lastMessagePreview": { "type": "string" },
+        "pinnedMessage": { "type": ["object", "null"] },
+        "adminsOnly": { "type": "boolean" },
+        "createdAtLabel": { "type": "string" },
+        "updatedAtLabel": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "title",
+        "body",
+        "category",
+        "creatorUid",
+        "creatorName",
+        "creatorTrack",
+        "creatorCountry",
+        "replyCount",
+        "lastMessagePreview",
+        "createdAtLabel",
+        "updatedAtLabel",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "DiscussionMessageDoc": {
+      "title": "DiscussionMessageDoc",
+      "description": "Real-time peer reply message inside a discussion thread without PII.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "discussionId": { "type": "string" },
+        "senderUid": { "type": "string" },
+        "senderName": { "type": "string" },
+        "senderTrack": { "type": "string" },
+        "senderCountry": { "type": "string" },
+        "body": { "type": "string" },
+        "attachments": {
+          "type": "array",
+          "items": { "type": "object" },
+          "description": "Optional bounded list (max 4) of uploaded picture, video, or file metadata."
+        },
+        "replyTo": { "type": "object" },
+        "edited": { "type": "boolean" },
+        "editedAtLabel": { "type": "string" },
+        "forwarded": { "type": "boolean" },
+        "viewOnce": { "type": "boolean" },
+        "stance": { "type": "string", "enum": ["perspective", "counterpoint", "question"] },
+        "hiddenForUids": { "type": "array", "items": { "type": "string" } },
+        "readBy": { "type": "array", "items": { "type": "string" } },
+        "reactions": { "type": "object" },
+        "starredByUids": { "type": "array", "items": { "type": "string" } },
+        "viewedOnceByUids": { "type": "array", "items": { "type": "string" } },
+        "createdAtLabel": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "discussionId",
+        "senderUid",
+        "senderName",
+        "senderTrack",
+        "senderCountry",
+        "body",
+        "createdAtLabel",
+        "createdAt"
+      ]
+    },
+    "RoleGrantDoc": {
+      "title": "RoleGrantDoc",
+      "description": "Founder-confirmed Member or Founder Gmail authorization entry keyed by SHA-256 hex digest of lowercase email.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "email": { "type": "string", "format": "email" },
+        "role": { "type": "string", "enum": ["member", "founder"] },
+        "label": { "type": "string" },
+        "addedByUid": { "type": "string" },
+        "addedByEmail": { "type": "string" },
+        "createdAtLabel": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "email",
+        "role",
+        "label",
+        "addedByUid",
+        "addedByEmail",
+        "createdAtLabel",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "FounderNoticeDoc": {
+      "title": "FounderNoticeDoc",
+      "description": "Editorial directive or announcement published by verified Founders.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "title": { "type": "string" },
+        "body": { "type": "string" },
+        "priority": { "type": "string", "enum": ["standard", "urgent"] },
+        "image": { "type": "string" },
+        "imageCaption": { "type": "string" },
+        "authorUid": { "type": "string" },
+        "authorName": { "type": "string" },
+        "createdAtLabel": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "title",
+        "body",
+        "priority",
+        "authorUid",
+        "authorName",
+        "createdAtLabel",
+        "createdAt"
+      ]
+    },
+    "PublishedArticleDoc": {
+      "title": "PublishedArticleDoc",
+      "description": "Editorial essay or legal commentary published directly from within the app by verified Founders or Members.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "authorUid": { "type": "string" },
+        "status": { "type": "string", "enum": ["published"] },
+        "title": { "type": "string", "minLength": 3, "maxLength": 300 },
+        "subtitle": { "type": "string", "maxLength": 300 },
+        "author": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "affiliation": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "citation": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "subject": {
+          "type": "string",
+          "enum": [
+            "Constitutional Law",
+            "Legal Education",
+            "Tech & Privacy",
+            "Administrative Law",
+            "Contracts",
+            "Criminal Procedure",
+            "Jurisprudence"
+          ]
+        },
+        "column": {
+          "type": "string",
+          "enum": [
+            "Guest Writers' Monday",
+            "Opinion Corner",
+            "Constitutional & Rights",
+            "Law, Tech & Practice",
+            "Casebook & Notes"
+          ]
+        },
+        "featuredTier": { "type": "string", "enum": ["lead", "featured", "archive"] },
+        "publishedDate": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "readTimeMinutes": { "type": "integer" },
+        "abstract": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "syllabusTakeaway": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "rawText": { "type": "string", "minLength": 10, "maxLength": 60000 },
+        "image": { "type": "string", "maxLength": 500 },
+        "imageCaption": { "type": "string", "maxLength": 240 },
+        "video": { "type": "string", "maxLength": 500 },
+        "videoCaption": { "type": "string", "maxLength": 240 },
+        "mediaImages": {
+          "type": "array",
+          "items": { "type": "object" },
+          "description": "Bounded gallery (max 6) of uploaded or linked pictures with captions."
+        },
+        "mediaVideos": {
+          "type": "array",
+          "items": { "type": "object" },
+          "description": "Bounded list (max 3) of uploaded or linked videos with captions."
+        },
+        "sharedPlatforms": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Bounded list (max 10) of social media platforms where this essay was shared/syndicated."
+        },
+        "approvedByName": { "type": "string", "maxLength": 80 },
+        "submittedByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "authorUid",
+        "status",
+        "title",
+        "subtitle",
+        "author",
+        "affiliation",
+        "citation",
+        "subject",
+        "column",
+        "featuredTier",
+        "publishedDate",
+        "readTimeMinutes",
+        "abstract",
+        "syllabusTakeaway",
+        "rawText",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "EssaySubmissionDoc": {
+      "title": "EssaySubmissionDoc",
+      "description": "Essay submitted by any signed-in reader or member to be reviewed and published under the order of any Founder.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "submitterUid": { "type": "string" },
+        "submitterName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "submitterRole": { "type": "string", "enum": ["reader", "member", "founder"] },
+        "orderedByFounder": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "status": { "type": "string", "enum": ["pending", "approved", "declined"] },
+        "title": { "type": "string", "minLength": 3, "maxLength": 300 },
+        "subtitle": { "type": "string", "maxLength": 300 },
+        "author": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "affiliation": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "citation": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "subject": {
+          "type": "string",
+          "enum": [
+            "Constitutional Law",
+            "Legal Education",
+            "Tech & Privacy",
+            "Administrative Law",
+            "Contracts",
+            "Criminal Procedure",
+            "Jurisprudence"
+          ]
+        },
+        "column": {
+          "type": "string",
+          "enum": [
+            "Guest Writers' Monday",
+            "Opinion Corner",
+            "Constitutional & Rights",
+            "Law, Tech & Practice",
+            "Casebook & Notes"
+          ]
+        },
+        "featuredTier": { "type": "string", "enum": ["lead", "featured", "archive"] },
+        "abstract": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "syllabusTakeaway": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "rawText": { "type": "string", "minLength": 10, "maxLength": 60000 },
+        "image": { "type": "string", "maxLength": 500 },
+        "imageCaption": { "type": "string", "maxLength": 240 },
+        "video": { "type": "string", "maxLength": 500 },
+        "videoCaption": { "type": "string", "maxLength": 240 },
+        "mediaImages": {
+          "type": "array",
+          "items": { "type": "object" },
+          "description": "Bounded gallery (max 6) of uploaded or linked pictures with captions."
+        },
+        "mediaVideos": {
+          "type": "array",
+          "items": { "type": "object" },
+          "description": "Bounded list (max 3) of uploaded or linked videos with captions."
+        },
+        "reviewedByUid": { "type": "string", "maxLength": 128 },
+        "reviewedByName": { "type": "string", "maxLength": 80 },
+        "reviewNote": { "type": "string", "maxLength": 500 },
+        "publishedArticleId": { "type": "string", "maxLength": 128 },
+        "createdAtLabel": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "submitterUid",
+        "submitterName",
+        "submitterRole",
+        "orderedByFounder",
+        "status",
+        "title",
+        "subtitle",
+        "author",
+        "affiliation",
+        "citation",
+        "subject",
+        "column",
+        "featuredTier",
+        "abstract",
+        "syllabusTakeaway",
+        "rawText",
+        "createdAtLabel",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "MemberDirectoryDoc": {
+      "title": "MemberDirectoryDoc",
+      "description": "Non-PII public member card (no email) enabling profile pictures and peer discovery in discussions.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "displayName": { "type": "string" },
+        "lawLevel": { "type": "string" },
+        "country": { "type": "string" },
+        "role": { "type": "string", "enum": ["reader", "member", "founder"] },
+        "avatarUrl": { "type": "string" },
+        "isOnline": { "type": "boolean" },
+        "lastSeenAtMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "lawLevel", "country", "role", "createdAt", "updatedAt"]
+    },
+    "ChamberRoomDoc": {
+      "title": "ChamberRoomDoc",
+      "description": "Private Members & Founders Chamber discussion group restricted strictly to verified Members and Founders.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "title": { "type": "string" },
+        "description": { "type": "string" },
+        "avatarUrl": { "type": "string", "maxLength": 90000 },
+        "creatorUid": { "type": "string" },
+        "creatorName": { "type": "string" },
+        "adminUids": { "type": "array", "items": { "type": "string" } },
+        "adminsOnly": { "type": "boolean" },
+        "replyCount": { "type": "integer" },
+        "lastMessagePreview": { "type": "string" },
+        "pinnedMessage": { "type": ["object", "null"] },
+        "createdAtLabel": { "type": "string" },
+        "updatedAtLabel": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "title",
+        "description",
+        "creatorUid",
+        "creatorName",
+        "replyCount",
+        "lastMessagePreview",
+        "createdAtLabel",
+        "updatedAtLabel",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PrivateDiscussionDoc": {
+      "title": "PrivateDiscussionDoc",
+      "description": "Invite-only 1:1 or group discussion room visible only to participating UIDs.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "kind": { "type": "string", "enum": ["dm", "group"] },
+        "title": { "type": "string" },
+        "description": { "type": "string" },
+        "avatarUrl": { "type": "string", "maxLength": 90000 },
+        "creatorUid": { "type": "string" },
+        "adminUids": { "type": "array", "items": { "type": "string" } },
+        "adminsOnly": { "type": "boolean" },
+        "participantUids": { "type": "array", "items": { "type": "string" } },
+        "participants": { "type": "array", "items": { "type": "object" } },
+        "replyCount": { "type": "integer" },
+        "lastMessagePreview": { "type": "string" },
+        "pinnedMessage": { "type": ["object", "null"] },
+        "createdAtLabel": { "type": "string" },
+        "updatedAtLabel": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "kind",
+        "title",
+        "creatorUid",
+        "participantUids",
+        "participants",
+        "replyCount",
+        "lastMessagePreview",
+        "createdAtLabel",
+        "updatedAtLabel",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "DiscussionFileDoc": {
+      "title": "DiscussionFileDoc",
+      "description": "Cross-instance mirrored attachment file metadata and inline or chunked base64 content.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "uploaderUid": { "type": "string" },
+        "name": { "type": "string" },
+        "mimeType": { "type": "string" },
+        "size": { "type": "integer" },
+        "chunkCount": { "type": "integer" },
+        "inlineBase64": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "uploaderUid", "name", "mimeType", "size", "chunkCount", "createdAt"]
+    },
+    "DiscussionFileChunkDoc": {
+      "title": "DiscussionFileChunkDoc",
+      "description": "Ordered base64 chunk of a mirrored discussion attachment.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "fileId": { "type": "string" },
+        "index": { "type": "integer" },
+        "data": { "type": "string" }
+      },
+      "required": ["id", "fileId", "index", "data"]
+    },
+    "EssayReactionVoteDoc": {
+      "title": "EssayReactionVoteDoc",
+      "description": "Lightweight editorial reaction vote (applaud, insightful, debate) cast by a signed-in reader on an essay.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "articleId": { "type": "string" },
+        "reaction": {
+          "type": "string",
+          "enum": ["applaud", "insightful", "debate"]
+        },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "articleId", "reaction", "updatedAt"]
+    },
+    "UserReportDoc": {
+      "title": "UserReportDoc",
+      "description": "Safety report filed by one signed-in user against another user, enforcing 1 report per reporter per target per 7-day window.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "targetUid": { "type": "string" },
+        "targetName": { "type": "string" },
+        "reporterUid": { "type": "string" },
+        "reporterName": { "type": "string" },
+        "reason": {
+          "type": "string",
+          "enum": [
+            "harassment",
+            "spam",
+            "hate_speech",
+            "impersonation",
+            "inappropriate_content",
+            "scam_fraud",
+            "other"
+          ]
+        },
+        "details": { "type": "string" },
+        "contextRoomId": { "type": "string" },
+        "contextMessageId": { "type": "string" },
+        "reportedAtMs": { "type": "integer" },
+        "createdAtLabel": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "targetUid",
+        "targetName",
+        "reporterUid",
+        "reporterName",
+        "reason",
+        "details",
+        "reportedAtMs",
+        "createdAtLabel",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserModerationDoc": {
+      "title": "UserModerationDoc",
+      "description": "Non-PII weekly report counter and automated 8-hour suspension timestamp when a user receives more than 5 reports within 7 days.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "weeklyReportTimestamps": { "type": "array", "items": { "type": "integer" } },
+        "weeklyReportCount": { "type": "integer" },
+        "suspendedUntilMs": { "type": "integer" },
+        "suspensionCount": { "type": "integer" },
+        "lastReportReason": { "type": "string" },
+        "lastReportedAtMs": { "type": "integer" },
+        "appealNote": { "type": "string" },
+        "appealSubmittedAtMs": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid",
+        "weeklyReportTimestamps",
+        "weeklyReportCount",
+        "suspendedUntilMs",
+        "suspensionCount",
+        "lastReportReason",
+        "lastReportedAtMs",
+        "updatedAt"
+      ]
+    },
+    "ChamberUpdateDoc": {
+      "title": "ChamberUpdateDoc",
+      "description": "24-hour ephemeral reading highlight or status update posted inside a Chamber room.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "roomId": { "type": "string" },
+        "authorUid": { "type": "string" },
+        "authorName": { "type": "string" },
+        "authorTrack": { "type": "string" },
+        "text": { "type": "string" },
+        "articleId": { "type": "string" },
+        "articleTitle": { "type": "string" },
+        "expiresAtMs": { "type": "integer" },
+        "createdAtLabel": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "roomId",
+        "authorUid",
+        "authorName",
+        "authorTrack",
+        "text",
+        "expiresAtMs",
+        "createdAtLabel",
+        "createdAt"
+      ]
+    }
+  },
+  "auth": {
+    "providers": ["password"]
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserAccount" },
+      "description": "Private student account, reading progress, study streak telemetry, bookmarks, and preferences."
+    },
+    "/users/{userId}/notes/{noteId}": {
+      "schema": { "$ref": "#/entities/MarginNoteDoc" },
+      "description": "Private margin notes created by the student on readings."
+    },
+    "/users/{userId}/customArticles/{articleId}": {
+      "schema": { "$ref": "#/entities/CustomArticleDoc" },
+      "description": "Private imported readings uploaded by the student."
+    },
+    "/users/{userId}/aiChats/{chatId}": {
+      "schema": { "$ref": "#/entities/AiChatSessionDoc" },
+      "description": "Private saved AI legal research and study chat histories."
+    },
+    "/users/{userId}/flashcards/{cardId}": {
+      "schema": { "$ref": "#/entities/FlashcardDoc" },
+      "description": "Private legal flashcards saved by the student for active-recall quizzing."
+    },
+    "/discussions/{discussionId}": {
+      "schema": { "$ref": "#/entities/DiscussionThreadDoc" },
+      "description": "Account-gated peer legal discussion topics."
+    },
+    "/discussions/{discussionId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/DiscussionMessageDoc" },
+      "description": "Account-gated real-time chat messages within a discussion topic."
+    },
+    "/roleGrants/{grantId}": {
+      "schema": { "$ref": "#/entities/RoleGrantDoc" },
+      "description": "Founder-managed Member and Founder Gmail authorization entries."
+    },
+    "/founderNotices/{noticeId}": {
+      "schema": { "$ref": "#/entities/FounderNoticeDoc" },
+      "description": "Founder editorial announcements and chamber directives."
+    },
+    "/publishedArticles/{articleId}": {
+      "schema": { "$ref": "#/entities/PublishedArticleDoc" },
+      "description": "Public editorial essays published from within the app by verified Founders or under a Founder's order."
+    },
+    "/essaySubmissions/{submissionId}": {
+      "schema": { "$ref": "#/entities/EssaySubmissionDoc" },
+      "description": "Contributor essays submitted for review and publication under the order of any Founder."
+    },
+    "/memberDirectory/{uid}": {
+      "schema": { "$ref": "#/entities/MemberDirectoryDoc" },
+      "description": "Non-PII directory of users for avatars and private chat discovery."
+    },
+    "/privateDiscussions/{chatId}": {
+      "schema": { "$ref": "#/entities/PrivateDiscussionDoc" },
+      "description": "Private 1:1 and invite-only peer discussion rooms."
+    },
+    "/privateDiscussions/{chatId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/DiscussionMessageDoc" },
+      "description": "Private chat messages restricted strictly to room participants."
+    },
+    "/chamberRooms/{roomId}": {
+      "schema": { "$ref": "#/entities/ChamberRoomDoc" },
+      "description": "Exclusive private discussion group rooms accessible only to verified Members and Founders."
+    },
+    "/chamberRooms/{roomId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/DiscussionMessageDoc" },
+      "description": "Messages inside exclusive Members & Founders Chamber discussion rooms."
+    },
+    "/chamberRooms/{roomId}/updates/{updateId}": {
+      "schema": { "$ref": "#/entities/ChamberUpdateDoc" },
+      "description": "24-hour ephemeral Chamber Updates posted by verified Members and Founders."
+    },
+    "/discussionFiles/{fileId}": {
+      "schema": { "$ref": "#/entities/DiscussionFileDoc" },
+      "description": "Mirrored discussion file blobs readable by authenticated users."
+    },
+    "/discussionFiles/{fileId}/chunks/{chunkId}": {
+      "schema": { "$ref": "#/entities/DiscussionFileChunkDoc" },
+      "description": "Chunks for mirrored discussion file blobs."
+    },
+    "/essayReactions/{articleId}/votes/{voterUid}": {
+      "schema": { "$ref": "#/entities/EssayReactionVoteDoc" },
+      "description": "Editorial reaction votes per essay and user."
+    },
+    "/userReports/{reportId}": {
+      "schema": { "$ref": "#/entities/UserReportDoc" },
+      "description": "User-submitted moderation reports scoped per reporter and target."
+    },
+    "/userModeration/{userId}": {
+      "schema": { "$ref": "#/entities/UserModerationDoc" },
+      "description": "Weekly rolling report counts and 8-hour suspension holds when reports exceed 5 in a week."
+    }
+  }
+}

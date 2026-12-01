@@ -1,0 +1,2167 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Default Deny Everything
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 2. Reusable Auth & Validation Helpers
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string &&
+        id.size() >= 1 &&
+        id.size() <= 128 &&
+        id.matches('^[a-zA-Z0-9._-]+$');
+    }
+
+    function isValidMediaUrl(url) {
+      return url is string &&
+        url.size() <= 500 &&
+        (
+          url.size() == 0 ||
+          url.matches('^https://.*$') ||
+          url.matches('^/api/(media|discussions)/files/[a-zA-Z0-9._-]+$') ||
+          url.matches('^/assets/[A-Za-z0-9._/-]+$')
+        );
+    }
+
+    function isValidAvatarUrl(url) {
+      return url is string &&
+        url.size() <= 90000 &&
+        (
+          url.size() == 0 ||
+          url.matches('^https://.*$') ||
+          url.matches('^/api/(media|discussions)/files/[a-zA-Z0-9._-]+$') ||
+          url.matches('^/assets/[A-Za-z0-9._/-]+$') ||
+          url.matches('^data:image/(jpeg|jpg|png|webp|gif);base64,[A-Za-z0-9+/=]+$')
+        );
+    }
+
+    function hasAuthEmail() {
+      return isAuthenticated() &&
+        'email' in request.auth.token &&
+        request.auth.token.email is string &&
+        request.auth.token.email.size() >= 3;
+    }
+
+    function isBootstrapFounder() {
+      return hasAuthEmail() &&
+        request.auth.token.email.lower() in [
+          'ayomidetemidayo625@gmail.com',
+          'ayobamitemidayo311@gmail.com',
+          'thejurisreview@gmail.com'
+        ];
+    }
+
+    function isFounder() {
+      return isBootstrapFounder() || (
+        isAuthenticated() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        'role' in get(/databases/$(database)/documents/users/$(request.auth.uid)).data &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'founder'
+      );
+    }
+
+    function isMemberOrFounder() {
+      return isBootstrapFounder() || (
+        isAuthenticated() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        'role' in get(/databases/$(database)/documents/users/$(request.auth.uid)).data &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in ['member', 'founder']
+      );
+    }
+
+    function isTargetFounder(uid) {
+      return isValidId(uid) && (
+        (
+          exists(/databases/$(database)/documents/users/$(uid)) &&
+          'role' in get(/databases/$(database)/documents/users/$(uid)).data &&
+          get(/databases/$(database)/documents/users/$(uid)).data.role == 'founder'
+        ) || (
+          exists(/databases/$(database)/documents/memberDirectory/$(uid)) &&
+          'role' in get(/databases/$(database)/documents/memberDirectory/$(uid)).data &&
+          get(/databases/$(database)/documents/memberDirectory/$(uid)).data.role == 'founder'
+        )
+      );
+    }
+
+    function isPublicThreadAdmin(threadData) {
+      return isFounder() || threadData.creatorUid == request.auth.uid;
+    }
+
+    function isPrivateChatAdmin(chatData) {
+      return isFounder() ||
+        chatData.creatorUid == request.auth.uid ||
+        ('adminUids' in chatData && chatData.adminUids is list && request.auth.uid in chatData.adminUids);
+    }
+
+    function isChamberRoomAdmin(roomData) {
+      return isFounder() ||
+        roomData.creatorUid == request.auth.uid ||
+        ('adminUids' in roomData && roomData.adminUids is list && request.auth.uid in roomData.adminUids);
+    }
+
+    function canSendInRoom(roomData, isRoomAdmin) {
+      return !('adminsOnly' in roomData) || roomData.adminsOnly != true || isRoomAdmin;
+    }
+
+    function isValidRoleAssignment(data) {
+      return !('role' in data) ||
+        data.role == 'reader' ||
+        (data.role in ['member', 'founder'] && isBootstrapFounder()) ||
+        (
+          data.role in ['member', 'founder'] &&
+          hasAuthEmail() &&
+          'roleGrantId' in data &&
+          isValidId(data.roleGrantId) &&
+          exists(/databases/$(database)/documents/roleGrants/$(data.roleGrantId)) &&
+          get(/databases/$(database)/documents/roleGrants/$(data.roleGrantId)).data.email == request.auth.token.email.lower() &&
+          (
+            get(/databases/$(database)/documents/roleGrants/$(data.roleGrantId)).data.role == 'founder' ||
+            (
+              get(/databases/$(database)/documents/roleGrants/$(data.roleGrantId)).data.role == 'member' &&
+              data.role == 'member'
+            )
+          )
+        );
+    }
+
+    function hasValidUserAccountFields(data) {
+      return data.keys().hasAll([
+          'uid',
+          'displayName',
+          'email',
+          'lawLevel',
+          'dailyGoalMinutes',
+          'bookmarkedIds',
+          'endorsedIds',
+          'readingProgress',
+          'studySecondsByDate',
+          'totalStudySeconds',
+          'theme',
+          'fontSize',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid',
+          'displayName',
+          'email',
+          'lawLevel',
+          'country',
+          'role',
+          'roleGrantId',
+          'avatarUrl',
+          'isOnline',
+          'lastSeenAtMs',
+          'dailyGoalMinutes',
+          'blockedUids',
+          'aiTier',
+          'aiTierUpdatedAtMs',
+          'bookmarkedIds',
+          'endorsedIds',
+          'queuedIds',
+          'readingProgress',
+          'studySecondsByDate',
+          'totalStudySeconds',
+          'theme',
+          'fontSize',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.uid is string &&
+        data.uid.size() >= 1 &&
+        data.uid.size() <= 128 &&
+        data.displayName is string &&
+        data.displayName.size() >= 1 &&
+        data.displayName.size() <= 80 &&
+        data.email is string &&
+        data.email.size() >= 3 &&
+        data.email.size() <= 160 &&
+        data.lawLevel is string &&
+        data.lawLevel.size() >= 1 &&
+        data.lawLevel.size() <= 60 &&
+        (!('country' in data) || (data.country is string && data.country.size() >= 1 && data.country.size() <= 60)) &&
+        (!('role' in data) || data.role in ['reader', 'member', 'founder']) &&
+        (!('roleGrantId' in data) || (data.roleGrantId is string && data.roleGrantId.size() <= 128)) &&
+        (!('avatarUrl' in data) || isValidAvatarUrl(data.avatarUrl)) &&
+        (!('isOnline' in data) || data.isOnline is bool) &&
+        (!('lastSeenAtMs' in data) || (data.lastSeenAtMs is int && data.lastSeenAtMs >= 0 && data.lastSeenAtMs <= 9999999999999)) &&
+        (!('blockedUids' in data) || (data.blockedUids is list && data.blockedUids.size() <= 200)) &&
+        (!('aiTier' in data) || data.aiTier in ['free', 'pro']) &&
+        (!('aiTierUpdatedAtMs' in data) || (data.aiTierUpdatedAtMs is int && data.aiTierUpdatedAtMs >= 0 && data.aiTierUpdatedAtMs <= 9999999999999)) &&
+        data.dailyGoalMinutes is int &&
+        data.dailyGoalMinutes >= 5 &&
+        data.dailyGoalMinutes <= 480 &&
+        data.bookmarkedIds is list &&
+        data.bookmarkedIds.size() <= 200 &&
+        data.endorsedIds is list &&
+        data.endorsedIds.size() <= 200 &&
+        (!('queuedIds' in data) || (data.queuedIds is list && data.queuedIds.size() <= 200)) &&
+        data.readingProgress is map &&
+        data.readingProgress.keys().size() <= 300 &&
+        data.studySecondsByDate is map &&
+        data.studySecondsByDate.keys().size() <= 400 &&
+        data.totalStudySeconds is int &&
+        data.totalStudySeconds >= 0 &&
+        data.totalStudySeconds <= 100000000 &&
+        data.theme in ['white', 'dark', 'paper'] &&
+        data.fontSize in ['sm', 'md', 'lg'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function hasValidRoleGrantFields(data, grantId) {
+      return data.keys().hasAll([
+          'id',
+          'email',
+          'role',
+          'label',
+          'addedByUid',
+          'addedByEmail',
+          'createdAtLabel',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id',
+          'email',
+          'role',
+          'label',
+          'addedByUid',
+          'addedByEmail',
+          'createdAtLabel',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.id == grantId &&
+        data.email is string &&
+        data.email.size() >= 3 &&
+        data.email.size() <= 160 &&
+        data.role in ['member', 'founder'] &&
+        data.label is string &&
+        data.label.size() >= 1 &&
+        data.label.size() <= 80 &&
+        data.addedByUid is string &&
+        data.addedByUid.size() >= 1 &&
+        data.addedByUid.size() <= 128 &&
+        data.addedByEmail is string &&
+        data.addedByEmail.size() >= 3 &&
+        data.addedByEmail.size() <= 160 &&
+        data.createdAtLabel is string &&
+        data.createdAtLabel.size() >= 1 &&
+        data.createdAtLabel.size() <= 40 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function hasValidFounderNoticeFields(data, noticeId) {
+      return data.keys().hasAll([
+          'id',
+          'title',
+          'body',
+          'priority',
+          'authorUid',
+          'authorName',
+          'createdAtLabel',
+          'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id',
+          'title',
+          'body',
+          'priority',
+          'image',
+          'imageCaption',
+          'authorUid',
+          'authorName',
+          'createdAtLabel',
+          'createdAt'
+        ]) &&
+        data.id == noticeId &&
+        data.title is string &&
+        data.title.size() >= 3 &&
+        data.title.size() <= 160 &&
+        data.body is string &&
+        data.body.size() >= 1 &&
+        data.body.size() <= 4000 &&
+        data.priority in ['standard', 'urgent'] &&
+        (!('image' in data) || isValidMediaUrl(data.image)) &&
+        (!('imageCaption' in data) || (data.imageCaption is string && data.imageCaption.size() <= 240)) &&
+        data.authorUid is string &&
+        data.authorUid.size() >= 1 &&
+        data.authorUid.size() <= 128 &&
+        data.authorName is string &&
+        data.authorName.size() >= 1 &&
+        data.authorName.size() <= 80 &&
+        data.createdAtLabel is string &&
+        data.createdAtLabel.size() >= 1 &&
+        data.createdAtLabel.size() <= 40 &&
+        data.createdAt is timestamp;
+    }
+
+    function hasValidPublishedArticleFields(data, articleId) {
+      return data.keys().hasAll([
+          'id',
+          'authorUid',
+          'status',
+          'title',
+          'subtitle',
+          'author',
+          'affiliation',
+          'citation',
+          'subject',
+          'column',
+          'featuredTier',
+          'publishedDate',
+          'readTimeMinutes',
+          'abstract',
+          'syllabusTakeaway',
+          'rawText',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id',
+          'authorUid',
+          'status',
+          'title',
+          'subtitle',
+          'author',
+          'affiliation',
+          'citation',
+          'subject',
+          'column',
+          'featuredTier',
+          'publishedDate',
+          'readTimeMinutes',
+          'abstract',
+          'syllabusTakeaway',
+          'rawText',
+          'image',
+          'imageCaption',
+          'video',
+          'videoCaption',
+          'mediaImages',
+          'mediaVideos',
+          'sharedPlatforms',
+          'approvedByName',
+          'submittedByUid',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.id == articleId &&
+        data.authorUid is string &&
+        data.authorUid.size() >= 1 &&
+        data.authorUid.size() <= 128 &&
+        data.status == 'published' &&
+        data.title is string &&
+        data.title.size() >= 3 &&
+        data.title.size() <= 300 &&
+        data.subtitle is string &&
+        data.subtitle.size() <= 300 &&
+        data.author is string &&
+        data.author.size() >= 1 &&
+        data.author.size() <= 160 &&
+        data.affiliation is string &&
+        data.affiliation.size() >= 1 &&
+        data.affiliation.size() <= 160 &&
+        data.citation is string &&
+        data.citation.size() >= 1 &&
+        data.citation.size() <= 200 &&
+        data.subject in [
+          'Constitutional Law',
+          'Legal Education',
+          'Tech & Privacy',
+          'Administrative Law',
+          'Contracts',
+          'Criminal Procedure',
+          'Jurisprudence'
+        ] &&
+        data.column in [
+          'Guest Writers\' Monday',
+          'Opinion Corner',
+          'Constitutional & Rights',
+          'Law, Tech & Practice',
+          'Casebook & Notes'
+        ] &&
+        data.featuredTier in ['lead', 'featured', 'archive'] &&
+        data.publishedDate is string &&
+        data.publishedDate.size() >= 1 &&
+        data.publishedDate.size() <= 40 &&
+        data.readTimeMinutes is int &&
+        data.readTimeMinutes >= 1 &&
+        data.readTimeMinutes <= 180 &&
+        data.abstract is string &&
+        data.abstract.size() >= 1 &&
+        data.abstract.size() <= 2000 &&
+        data.syllabusTakeaway is string &&
+        data.syllabusTakeaway.size() >= 1 &&
+        data.syllabusTakeaway.size() <= 2000 &&
+        data.rawText is string &&
+        data.rawText.size() >= 10 &&
+        data.rawText.size() <= 60000 &&
+        (!('image' in data) || isValidMediaUrl(data.image)) &&
+        (!('imageCaption' in data) || (data.imageCaption is string && data.imageCaption.size() <= 240)) &&
+        (!('video' in data) || isValidMediaUrl(data.video)) &&
+        (!('videoCaption' in data) || (data.videoCaption is string && data.videoCaption.size() <= 240)) &&
+        (!('mediaImages' in data) || (
+          data.mediaImages is list &&
+          data.mediaImages.size() <= 6 &&
+          (data.mediaImages.size() == 0 || data.mediaImages[0] is map)
+        )) &&
+        (!('mediaVideos' in data) || (
+          data.mediaVideos is list &&
+          data.mediaVideos.size() <= 3 &&
+          (data.mediaVideos.size() == 0 || data.mediaVideos[0] is map)
+        )) &&
+        (!('sharedPlatforms' in data) || (
+          data.sharedPlatforms is list &&
+          data.sharedPlatforms.size() <= 10 &&
+          (data.sharedPlatforms.size() == 0 || data.sharedPlatforms[0] is string)
+        )) &&
+        (!('approvedByName' in data) || (data.approvedByName is string && data.approvedByName.size() <= 80)) &&
+        (!('submittedByUid' in data) || (data.submittedByUid is string && data.submittedByUid.size() <= 128)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function hasValidEssaySubmissionFields(data, submissionId) {
+      return data.keys().hasAll([
+          'id',
+          'submitterUid',
+          'submitterName',
+          'submitterRole',
+          'orderedByFounder',
+          'status',
+          'title',
+          'subtitle',
+          'author',
+          'affiliation',
+          'citation',
+          'subject',
+          'column',
+          'featuredTier',
+          'abstract',
+          'syllabusTakeaway',
+          'rawText',
+          'createdAtLabel',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id',
+          'submitterUid',
+          'submitterName',
+          'submitterRole',
+          'orderedByFounder',
+          'status',
+          'title',
+          'subtitle',
+          'author',
+          'affiliation',
+          'citation',
+          'subject',
+          'column',
+          'featuredTier',
+          'abstract',
+          'syllabusTakeaway',
+          'rawText',
+          'image',
+          'imageCaption',
+          'video',
+          'videoCaption',
+          'mediaImages',
+          'mediaVideos',
+          'reviewedByUid',
+          'reviewedByName',
+          'reviewNote',
+          'publishedArticleId',
+          'createdAtLabel',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.id == submissionId &&
+        data.submitterUid is string &&
+        data.submitterUid.size() >= 1 &&
+        data.submitterUid.size() <= 128 &&
+        data.submitterName is string &&
+        data.submitterName.size() >= 1 &&
+        data.submitterName.size() <= 80 &&
+        data.submitterRole in ['reader', 'member', 'founder'] &&
+        data.orderedByFounder is string &&
+        data.orderedByFounder.size() >= 1 &&
+        data.orderedByFounder.size() <= 160 &&
+        data.status in ['pending', 'approved', 'declined'] &&
+        data.title is string &&
+        data.title.size() >= 3 &&
+        data.title.size() <= 300 &&
+        data.subtitle is string &&
+        data.subtitle.size() <= 300 &&
+        data.author is string &&
+        data.author.size() >= 1 &&
+        data.author.size() <= 160 &&
+        data.affiliation is string &&
+        data.affiliation.size() >= 1 &&
+        data.affiliation.size() <= 160 &&
+        data.citation is string &&
+        data.citation.size() >= 1 &&
+        data.citation.size() <= 200 &&
+        data.subject in [
+          'Constitutional Law',
+          'Legal Education',
+          'Tech & Privacy',
+          'Administrative Law',
+          'Contracts',
+          'Criminal Procedure',
+          'Jurisprudence'
+        ] &&
+        data.column in [
+          'Guest Writers\' Monday',
+          'Opinion Corner',
+          'Constitutional & Rights',
+          'Law, Tech & Practice',
+          'Casebook & Notes'
+        ] &&
+        data.featuredTier in ['lead', 'featured', 'archive'] &&
+        data.abstract is string &&
+        data.abstract.size() >= 1 &&
+        data.abstract.size() <= 2000 &&
+        data.syllabusTakeaway is string &&
+        data.syllabusTakeaway.size() >= 1 &&
+        data.syllabusTakeaway.size() <= 2000 &&
+        data.rawText is string &&
+        data.rawText.size() >= 10 &&
+        data.rawText.size() <= 60000 &&
+        (!('image' in data) || isValidMediaUrl(data.image)) &&
+        (!('imageCaption' in data) || (data.imageCaption is string && data.imageCaption.size() <= 240)) &&
+        (!('video' in data) || isValidMediaUrl(data.video)) &&
+        (!('videoCaption' in data) || (data.videoCaption is string && data.videoCaption.size() <= 240)) &&
+        (!('mediaImages' in data) || (
+          data.mediaImages is list &&
+          data.mediaImages.size() <= 6 &&
+          (data.mediaImages.size() == 0 || data.mediaImages[0] is map)
+        )) &&
+        (!('mediaVideos' in data) || (
+          data.mediaVideos is list &&
+          data.mediaVideos.size() <= 3 &&
+          (data.mediaVideos.size() == 0 || data.mediaVideos[0] is map)
+        )) &&
+        (!('reviewedByUid' in data) || (data.reviewedByUid is string && data.reviewedByUid.size() <= 128)) &&
+        (!('reviewedByName' in data) || (data.reviewedByName is string && data.reviewedByName.size() <= 80)) &&
+        (!('reviewNote' in data) || (data.reviewNote is string && data.reviewNote.size() <= 500)) &&
+        (!('publishedArticleId' in data) || (data.publishedArticleId is string && data.publishedArticleId.size() <= 128)) &&
+        data.createdAtLabel is string &&
+        data.createdAtLabel.size() >= 1 &&
+        data.createdAtLabel.size() <= 40 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidNoteDoc(data, userId, noteId) {
+      return data.keys().hasAll([
+          'id',
+          'uid',
+          'articleId',
+          'excerpt',
+          'note',
+          'createdAtLabel',
+          'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id',
+          'uid',
+          'articleId',
+          'excerpt',
+          'note',
+          'aiSummary',
+          'createdAtLabel',
+          'createdAt'
+        ]) &&
+        data.id == noteId &&
+        data.uid == userId &&
+        data.articleId is string &&
+        data.articleId.size() >= 1 &&
+        data.articleId.size() <= 200 &&
+        data.excerpt is string &&
+        data.excerpt.size() >= 1 &&
+        data.excerpt.size() <= 4000 &&
+        data.note is string &&
+        data.note.size() >= 1 &&
+        data.note.size() <= 4000 &&
+        (!('aiSummary' in data) || (data.aiSummary is string && data.aiSummary.size() <= 4000)) &&
+        data.createdAtLabel is string &&
+        data.createdAtLabel.size() >= 1 &&
+        data.createdAtLabel.size() <= 40 &&
+        data.createdAt == request.time;
+    }
+
+    function isValidCustomArticleDoc(data, userId, articleId) {
+      return data.keys().hasAll([
+          'id',
+          'uid',
+          'title',
+          'citation',
+          'author',
+          'rawText',
+          'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id',
+          'uid',
+          'title',
+          'citation',
+          'author',
+          'rawText',
+          'createdAt'
+        ]) &&
+        data.id == articleId &&
+        data.uid == userId &&
+        data.title is string &&
+        data.title.size() >= 1 &&
+        data.title.size() <= 300 &&
+        data.citation is string &&
+        data.citation.size() >= 1 &&
+        data.citation.size() <= 200 &&
+        data.author is string &&
+        data.author.size() >= 1 &&
+        data.author.size() <= 160 &&
+        data.rawText is string &&
+        data.rawText.size() >= 1 &&
+        data.rawText.size() <= 60000 &&
+        data.createdAt == request.time;
+    }
+
+    function isValidAiChatDoc(data, userId, chatId) {
+      return data.keys().hasAll([
+          'id',
+          'uid',
+          'title',
+          'mode',
+          'messages',
+          'createdAtLabel',
+          'updatedAtLabel',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id',
+          'uid',
+          'title',
+          'mode',
+          'articleId',
+          'articleTitle',
+          'messages',
+          'createdAtLabel',
+          'updatedAtLabel',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.id == chatId &&
+        data.uid == userId &&
+        data.title is string &&
+        data.title.size() >= 1 &&
+        data.title.size() <= 160 &&
+        data.mode in ['research', 'chat'] &&
+        (!('articleId' in data) || (data.articleId is string && data.articleId.size() <= 200)) &&
+        (!('articleTitle' in data) || (data.articleTitle is string && data.articleTitle.size() <= 300)) &&
+        data.messages is list &&
+        data.messages.size() <= 100 &&
+        (data.messages.size() == 0 || data.messages[0] is map) &&
+        data.createdAtLabel is string &&
+        data.createdAtLabel.size() >= 1 &&
+        data.createdAtLabel.size() <= 40 &&
+        data.updatedAtLabel is string &&
+        data.updatedAtLabel.size() >= 1 &&
+        data.updatedAtLabel.size() <= 40 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidFlashcardDoc(data, userId, cardId) {
+      return data.keys().hasAll([
+          'id',
+          'uid',
+          'term',
+          'definition',
+          'subject',
+          'timesReviewed',
+          'timesCorrect',
+          'mastered',
+          'createdAtLabel',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id',
+          'uid',
+          'term',
+          'definition',
+          'example',
+          'articleId',
+          'articleTitle',
+          'subject',
+          'timesReviewed',
+          'timesCorrect',
+          'mastered',
+          'createdAtLabel',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.id == cardId &&
+        data.uid == userId &&
+        data.term is string &&
+        data.term.size() >= 1 &&
+        data.term.size() <= 240 &&
+        data.definition is string &&
+        data.definition.size() >= 1 &&
+        data.definition.size() <= 4000 &&
+        (!('example' in data) || (data.example is string && data.example.size() <= 1500)) &&
+        (!('articleId' in data) || (data.articleId is string && data.articleId.size() <= 200)) &&
+        (!('articleTitle' in data) || (data.articleTitle is string && data.articleTitle.size() <= 300)) &&
+        data.subject is string &&
+        data.subject.size() >= 1 &&
+        data.subject.size() <= 80 &&
+        data.timesReviewed is int &&
+        data.timesReviewed >= 0 &&
+        data.timesReviewed <= 100000 &&
+        data.timesCorrect is int &&
+        data.timesCorrect >= 0 &&
+        data.timesCorrect <= 100000 &&
+        data.mastered is bool &&
+        data.createdAtLabel is string &&
+        data.createdAtLabel.size() >= 1 &&
+        data.createdAtLabel.size() <= 40 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPinnedMessage(val) {
+      return val == null || (
+        val is map &&
+        val.keys().hasAll(['id', 'senderName', 'preview']) &&
+        val.keys().hasOnly(['id', 'senderName', 'preview', 'expiresAtMs', 'durationLabel']) &&
+        val.id is string &&
+        val.id.size() >= 1 &&
+        val.id.size() <= 128 &&
+        val.senderName is string &&
+        val.senderName.size() >= 1 &&
+        val.senderName.size() <= 80 &&
+        val.preview is string &&
+        val.preview.size() <= 240 &&
+        (!('expiresAtMs' in val) || val.expiresAtMs == null || (val.expiresAtMs is int && val.expiresAtMs >= 0)) &&
+        (!('durationLabel' in val) || val.durationLabel in ['24h', '7d', '30d', 'permanent'])
+      );
+    }
+
+    function isValidReplyTo(val) {
+      return val is map &&
+        val.keys().hasAll(['id', 'senderName', 'body']) &&
+        val.keys().hasOnly(['id', 'senderName', 'body', 'attachmentSummary']) &&
+        val.id is string &&
+        val.id.size() >= 1 &&
+        val.id.size() <= 128 &&
+        val.senderName is string &&
+        val.senderName.size() >= 1 &&
+        val.senderName.size() <= 80 &&
+        val.body is string &&
+        val.body.size() <= 500 &&
+        (!('attachmentSummary' in val) || (val.attachmentSummary is string && val.attachmentSummary.size() <= 120));
+    }
+
+    function hasValidDiscussionThreadFields(data, discussionId) {
+      return data.keys().hasAll([
+          'id',
+          'title',
+          'body',
+          'category',
+          'creatorUid',
+          'creatorName',
+          'creatorTrack',
+          'creatorCountry',
+          'replyCount',
+          'lastMessagePreview',
+          'createdAtLabel',
+          'updatedAtLabel',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id',
+          'title',
+          'body',
+          'category',
+          'creatorUid',
+          'creatorName',
+          'creatorTrack',
+          'creatorCountry',
+          'replyCount',
+          'lastMessagePreview',
+          'pinnedMessage',
+          'adminsOnly',
+          'createdAtLabel',
+          'updatedAtLabel',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.id == discussionId &&
+        data.title is string &&
+        data.title.size() >= 3 &&
+        data.title.size() <= 180 &&
+        data.body is string &&
+        data.body.size() >= 1 &&
+        data.body.size() <= 4000 &&
+        data.category in [
+          'Constitutional & Rights',
+          'Nigerian Law & Bar',
+          'Case Law & Exam Prep',
+          'Legal Tech & AI',
+          'General Lounge'
+        ] &&
+        data.creatorUid is string &&
+        data.creatorUid.size() >= 1 &&
+        data.creatorUid.size() <= 128 &&
+        data.creatorName is string &&
+        data.creatorName.size() >= 1 &&
+        data.creatorName.size() <= 80 &&
+        data.creatorTrack is string &&
+        data.creatorTrack.size() >= 1 &&
+        data.creatorTrack.size() <= 60 &&
+        data.creatorCountry is string &&
+        data.creatorCountry.size() >= 1 &&
+        data.creatorCountry.size() <= 60 &&
+        data.replyCount is int &&
+        data.replyCount >= 0 &&
+        data.replyCount <= 1000000 &&
+        data.lastMessagePreview is string &&
+        data.lastMessagePreview.size() <= 240 &&
+        (!('pinnedMessage' in data) || isValidPinnedMessage(data.pinnedMessage)) &&
+        (!('adminsOnly' in data) || data.adminsOnly is bool) &&
+        data.createdAtLabel is string &&
+        data.createdAtLabel.size() >= 1 &&
+        data.createdAtLabel.size() <= 40 &&
+        data.updatedAtLabel is string &&
+        data.updatedAtLabel.size() >= 1 &&
+        data.updatedAtLabel.size() <= 40 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidDiscussionMessageFields(data, discussionId, messageId) {
+      return data.keys().hasAll([
+          'id',
+          'discussionId',
+          'senderUid',
+          'senderName',
+          'senderTrack',
+          'senderCountry',
+          'body',
+          'createdAtLabel',
+          'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id',
+          'discussionId',
+          'senderUid',
+          'senderName',
+          'senderTrack',
+          'senderCountry',
+          'body',
+          'attachments',
+          'replyTo',
+          'edited',
+          'editedAtLabel',
+          'forwarded',
+          'viewOnce',
+          'stance',
+          'hiddenForUids',
+          'readBy',
+          'reactions',
+          'starredByUids',
+          'viewedOnceByUids',
+          'createdAtLabel',
+          'createdAt'
+        ]) &&
+        data.id == messageId &&
+        data.discussionId == discussionId &&
+        data.senderName is string &&
+        data.senderName.size() >= 1 &&
+        data.senderName.size() <= 80 &&
+        data.senderTrack is string &&
+        data.senderTrack.size() >= 1 &&
+        data.senderTrack.size() <= 60 &&
+        data.senderCountry is string &&
+        data.senderCountry.size() >= 1 &&
+        data.senderCountry.size() <= 60 &&
+        data.body is string &&
+        data.body.size() <= 4000 &&
+        (data.body.size() >= 1 || ('attachments' in data && data.attachments is list && data.attachments.size() >= 1)) &&
+        (!('attachments' in data) || (
+          data.attachments is list &&
+          data.attachments.size() <= 4 &&
+          (data.attachments.size() == 0 || data.attachments[0] is map)
+        )) &&
+        (!('replyTo' in data) || isValidReplyTo(data.replyTo)) &&
+        (!('edited' in data) || data.edited is bool) &&
+        (!('editedAtLabel' in data) || (data.editedAtLabel is string && data.editedAtLabel.size() <= 40)) &&
+        (!('forwarded' in data) || data.forwarded is bool) &&
+        (!('viewOnce' in data) || data.viewOnce is bool) &&
+        (!('stance' in data) || data.stance in ['perspective', 'counterpoint', 'question']) &&
+        (!('hiddenForUids' in data) || (data.hiddenForUids is list && data.hiddenForUids.size() <= 300)) &&
+        (!('readBy' in data) || (data.readBy is list && data.readBy.size() <= 300)) &&
+        (!('reactions' in data) || (data.reactions is map && data.reactions.keys().size() <= 16)) &&
+        (!('starredByUids' in data) || (data.starredByUids is list && data.starredByUids.size() <= 300)) &&
+        (!('viewedOnceByUids' in data) || (data.viewedOnceByUids is list && data.viewedOnceByUids.size() <= 300)) &&
+        data.createdAtLabel is string &&
+        data.createdAtLabel.size() >= 1 &&
+        data.createdAtLabel.size() <= 40 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidDiscussionMessageCreate(data, discussionId, messageId) {
+      return isValidDiscussionMessageFields(data, discussionId, messageId) &&
+        data.senderUid == request.auth.uid &&
+        data.createdAt == request.time;
+    }
+
+    function isValidDiscussionMessageUpdate(newData, oldData, discussionId, messageId) {
+      return isValidDiscussionMessageFields(newData, discussionId, messageId) &&
+        newData.id == oldData.id &&
+        newData.discussionId == oldData.discussionId &&
+        newData.senderUid == oldData.senderUid &&
+        newData.createdAt == oldData.createdAt &&
+        (
+          (
+            oldData.senderUid == request.auth.uid &&
+            newData.diff(oldData).affectedKeys().hasOnly(['body', 'edited', 'editedAtLabel']) &&
+            newData.body is string &&
+            newData.body.size() >= 1 &&
+            newData.edited == true
+          ) ||
+          (
+            oldData.senderUid == request.auth.uid &&
+            newData.diff(oldData).affectedKeys().hasOnly(['body', 'attachments', 'edited', 'editedAtLabel']) &&
+            ('attachments' in newData) &&
+            newData.attachments is list &&
+            newData.attachments.size() >= 1 &&
+            newData.attachments.size() <= 4 &&
+            newData.attachments[0] is map &&
+            newData.edited == true
+          ) ||
+          (
+            newData.diff(oldData).affectedKeys().hasOnly(['hiddenForUids', 'starredByUids', 'reactions', 'readBy', 'viewedOnceByUids'])
+          )
+        );
+    }
+
+    function hasValidMemberDirectoryFields(data, uid) {
+      return data.keys().hasAll([
+          'uid',
+          'displayName',
+          'lawLevel',
+          'country',
+          'role',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid',
+          'displayName',
+          'lawLevel',
+          'country',
+          'role',
+          'avatarUrl',
+          'isOnline',
+          'lastSeenAtMs',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.uid == uid &&
+        data.displayName is string &&
+        data.displayName.size() >= 1 &&
+        data.displayName.size() <= 80 &&
+        data.lawLevel is string &&
+        data.lawLevel.size() >= 1 &&
+        data.lawLevel.size() <= 60 &&
+        data.country is string &&
+        data.country.size() >= 1 &&
+        data.country.size() <= 60 &&
+        data.role in ['reader', 'member', 'founder'] &&
+        (!('avatarUrl' in data) || isValidAvatarUrl(data.avatarUrl)) &&
+        (!('isOnline' in data) || data.isOnline is bool) &&
+        (!('lastSeenAtMs' in data) || (data.lastSeenAtMs is int && data.lastSeenAtMs >= 0 && data.lastSeenAtMs <= 9999999999999)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidMemberDirectoryRole(data, uid) {
+      return data.role == 'reader' ||
+        (data.role in ['member', 'founder'] && isBootstrapFounder()) ||
+        (
+          exists(/databases/$(database)/documents/users/$(uid)) &&
+          'role' in get(/databases/$(database)/documents/users/$(uid)).data &&
+          get(/databases/$(database)/documents/users/$(uid)).data.role == data.role
+        );
+    }
+
+    function hasValidPrivateDiscussionFields(data, chatId) {
+      return data.keys().hasAll([
+          'id',
+          'kind',
+          'title',
+          'creatorUid',
+          'participantUids',
+          'participants',
+          'replyCount',
+          'lastMessagePreview',
+          'createdAtLabel',
+          'updatedAtLabel',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id',
+          'kind',
+          'title',
+          'description',
+          'avatarUrl',
+          'creatorUid',
+          'adminUids',
+          'adminsOnly',
+          'participantUids',
+          'participants',
+          'replyCount',
+          'lastMessagePreview',
+          'pinnedMessage',
+          'createdAtLabel',
+          'updatedAtLabel',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.id == chatId &&
+        data.kind in ['dm', 'group'] &&
+        data.title is string &&
+        data.title.size() >= 1 &&
+        data.title.size() <= 160 &&
+        (!('description' in data) || (data.description is string && data.description.size() <= 500)) &&
+        (!('avatarUrl' in data) || isValidAvatarUrl(data.avatarUrl)) &&
+        data.creatorUid is string &&
+        data.creatorUid.size() >= 1 &&
+        data.creatorUid.size() <= 128 &&
+        (!('adminUids' in data) || (
+          data.adminUids is list &&
+          data.adminUids.size() <= 250 &&
+          (data.adminUids.size() == 0 || data.adminUids[0] is string)
+        )) &&
+        (!('adminsOnly' in data) || data.adminsOnly is bool) &&
+        data.participantUids is list &&
+        data.participantUids.size() >= 2 &&
+        data.participantUids.size() <= 250 &&
+        data.participants is list &&
+        data.participants.size() >= 2 &&
+        data.participants.size() <= 250 &&
+        data.participants[0] is map &&
+        data.replyCount is int &&
+        data.replyCount >= 0 &&
+        data.replyCount <= 1000000 &&
+        data.lastMessagePreview is string &&
+        data.lastMessagePreview.size() <= 240 &&
+        (!('pinnedMessage' in data) || isValidPinnedMessage(data.pinnedMessage)) &&
+        data.createdAtLabel is string &&
+        data.createdAtLabel.size() >= 1 &&
+        data.createdAtLabel.size() <= 40 &&
+        data.updatedAtLabel is string &&
+        data.updatedAtLabel.size() >= 1 &&
+        data.updatedAtLabel.size() <= 40 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function hasValidChamberRoomFields(data, roomId) {
+      return data.keys().hasAll([
+          'id',
+          'title',
+          'description',
+          'creatorUid',
+          'creatorName',
+          'replyCount',
+          'lastMessagePreview',
+          'createdAtLabel',
+          'updatedAtLabel',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id',
+          'title',
+          'description',
+          'avatarUrl',
+          'creatorUid',
+          'creatorName',
+          'adminUids',
+          'adminsOnly',
+          'replyCount',
+          'lastMessagePreview',
+          'pinnedMessage',
+          'createdAtLabel',
+          'updatedAtLabel',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.id == roomId &&
+        data.title is string &&
+        data.title.size() >= 1 &&
+        data.title.size() <= 160 &&
+        data.description is string &&
+        data.description.size() <= 500 &&
+        (!('avatarUrl' in data) || isValidAvatarUrl(data.avatarUrl)) &&
+        data.creatorUid is string &&
+        data.creatorUid.size() >= 1 &&
+        data.creatorUid.size() <= 128 &&
+        data.creatorName is string &&
+        data.creatorName.size() >= 1 &&
+        data.creatorName.size() <= 80 &&
+        (!('adminUids' in data) || (
+          data.adminUids is list &&
+          data.adminUids.size() <= 250 &&
+          (data.adminUids.size() == 0 || data.adminUids[0] is string)
+        )) &&
+        (!('adminsOnly' in data) || data.adminsOnly is bool) &&
+        data.replyCount is int &&
+        data.replyCount >= 0 &&
+        data.replyCount <= 1000000 &&
+        data.lastMessagePreview is string &&
+        data.lastMessagePreview.size() <= 240 &&
+        (!('pinnedMessage' in data) || isValidPinnedMessage(data.pinnedMessage)) &&
+        data.createdAtLabel is string &&
+        data.createdAtLabel.size() >= 1 &&
+        data.createdAtLabel.size() <= 40 &&
+        data.updatedAtLabel is string &&
+        data.updatedAtLabel.size() >= 1 &&
+        data.updatedAtLabel.size() <= 40 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function hasValidDiscussionFileFields(data, fileId) {
+      return data.keys().hasAll([
+          'id',
+          'uploaderUid',
+          'name',
+          'mimeType',
+          'size',
+          'chunkCount',
+          'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id',
+          'uploaderUid',
+          'name',
+          'mimeType',
+          'size',
+          'chunkCount',
+          'inlineBase64',
+          'createdAt'
+        ]) &&
+        data.id == fileId &&
+        data.uploaderUid is string &&
+        data.uploaderUid.size() >= 1 &&
+        data.uploaderUid.size() <= 128 &&
+        data.name is string &&
+        data.name.size() >= 1 &&
+        data.name.size() <= 180 &&
+        data.mimeType is string &&
+        data.mimeType.size() >= 1 &&
+        data.mimeType.size() <= 120 &&
+        data.size is int &&
+        data.size >= 1 &&
+        data.size <= 6500000 &&
+        data.chunkCount is int &&
+        data.chunkCount >= 0 &&
+        data.chunkCount <= 20 &&
+        (!('inlineBase64' in data) || (data.inlineBase64 is string && data.inlineBase64.size() <= 700000)) &&
+        data.createdAt is timestamp;
+    }
+
+    function hasValidDiscussionFileChunkFields(data, fileId, chunkId) {
+      return data.keys().hasAll(['id', 'fileId', 'index', 'data']) &&
+        data.keys().hasOnly(['id', 'fileId', 'index', 'data']) &&
+        data.id == chunkId &&
+        data.fileId == fileId &&
+        data.index is int &&
+        data.index >= 0 &&
+        data.index <= 20 &&
+        data.data is string &&
+        data.data.size() >= 1 &&
+        data.data.size() <= 700000;
+    }
+
+    // 3. Student Account & Private Collections
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isFounder());
+      allow list: if isFounder();
+      allow create: if isValidId(userId) &&
+        isOwner(userId) &&
+        hasValidUserAccountFields(request.resource.data) &&
+        isValidRoleAssignment(request.resource.data) &&
+        request.resource.data.uid == userId &&
+        request.resource.data.createdAt == request.time &&
+        request.resource.data.updatedAt == request.time;
+      allow update: if isValidId(userId) &&
+        isOwner(userId) &&
+        hasValidUserAccountFields(request.resource.data) &&
+        (
+          (('role' in resource.data) && request.resource.data.role == resource.data.role) ||
+          isValidRoleAssignment(request.resource.data)
+        ) &&
+        (
+          ('uid' in resource.data && request.resource.data.uid == resource.data.uid) ||
+          (!('uid' in resource.data) && request.resource.data.uid == userId)
+        ) &&
+        (
+          ('email' in resource.data && request.resource.data.email == resource.data.email) ||
+          !('email' in resource.data)
+        ) &&
+        (
+          ('createdAt' in resource.data && request.resource.data.createdAt == resource.data.createdAt) ||
+          (!('createdAt' in resource.data) && request.resource.data.createdAt == request.time)
+        ) &&
+        request.resource.data.updatedAt == request.time &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'uid',
+          'email',
+          'displayName',
+          'lawLevel',
+          'country',
+          'role',
+          'roleGrantId',
+          'avatarUrl',
+          'isOnline',
+          'lastSeenAtMs',
+          'dailyGoalMinutes',
+          'blockedUids',
+          'aiTier',
+          'aiTierUpdatedAtMs',
+          'bookmarkedIds',
+          'endorsedIds',
+          'queuedIds',
+          'readingProgress',
+          'studySecondsByDate',
+          'totalStudySeconds',
+          'theme',
+          'fontSize',
+          'createdAt',
+          'updatedAt'
+        ]);
+      allow delete: if isValidId(userId) && isOwner(userId);
+
+      match /notes/{noteId} {
+        allow get, list: if isValidId(userId) && isOwner(userId);
+        allow create: if isValidId(userId) &&
+          isValidId(noteId) &&
+          isOwner(userId) &&
+          isValidNoteDoc(request.resource.data, userId, noteId);
+        allow update: if false;
+        allow delete: if isValidId(userId) && isValidId(noteId) && isOwner(userId);
+      }
+
+      match /customArticles/{articleId} {
+        allow get, list: if isValidId(userId) && isOwner(userId);
+        allow create: if isValidId(userId) &&
+          isValidId(articleId) &&
+          isOwner(userId) &&
+          isValidCustomArticleDoc(request.resource.data, userId, articleId);
+        allow update: if false;
+        allow delete: if isValidId(userId) && isValidId(articleId) && isOwner(userId);
+      }
+
+      match /aiChats/{chatId} {
+        allow get, list: if isValidId(userId) && isOwner(userId);
+        allow create: if isValidId(userId) &&
+          isValidId(chatId) &&
+          isOwner(userId) &&
+          isValidAiChatDoc(request.resource.data, userId, chatId) &&
+          request.resource.data.createdAt == request.time &&
+          request.resource.data.updatedAt == request.time;
+        allow update: if isValidId(userId) &&
+          isValidId(chatId) &&
+          isOwner(userId) &&
+          isValidAiChatDoc(request.resource.data, userId, chatId) &&
+          request.resource.data.uid == resource.data.uid &&
+          request.resource.data.id == resource.data.id &&
+          request.resource.data.createdAt == resource.data.createdAt &&
+          request.resource.data.updatedAt == request.time &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'title',
+            'mode',
+            'articleId',
+            'articleTitle',
+            'messages',
+            'updatedAtLabel',
+            'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(chatId) && isOwner(userId);
+      }
+
+      match /flashcards/{cardId} {
+        allow get, list: if isValidId(userId) && isOwner(userId);
+        allow create: if isValidId(userId) &&
+          isValidId(cardId) &&
+          isOwner(userId) &&
+          isValidFlashcardDoc(request.resource.data, userId, cardId) &&
+          request.resource.data.createdAt == request.time &&
+          request.resource.data.updatedAt == request.time;
+        allow update: if isValidId(userId) &&
+          isValidId(cardId) &&
+          isOwner(userId) &&
+          isValidFlashcardDoc(request.resource.data, userId, cardId) &&
+          request.resource.data.uid == resource.data.uid &&
+          request.resource.data.id == resource.data.id &&
+          request.resource.data.createdAt == resource.data.createdAt &&
+          request.resource.data.updatedAt == request.time &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'term',
+            'definition',
+            'example',
+            'subject',
+            'timesReviewed',
+            'timesCorrect',
+            'mastered',
+            'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(cardId) && isOwner(userId);
+      }
+    }
+
+    // 4. Account-Gated Legal Commons & Peer Discussions
+    match /discussions/{discussionId} {
+      allow get: if isValidId(discussionId) && isAuthenticated();
+      allow list: if isAuthenticated();
+      allow create: if isValidId(discussionId) &&
+        isAuthenticated() &&
+        hasValidDiscussionThreadFields(request.resource.data, discussionId) &&
+        request.resource.data.creatorUid == request.auth.uid &&
+        request.resource.data.replyCount == 0 &&
+        request.resource.data.createdAt == request.time &&
+        request.resource.data.updatedAt == request.time;
+      allow update: if isValidId(discussionId) &&
+        isAuthenticated() &&
+        hasValidDiscussionThreadFields(request.resource.data, discussionId) &&
+        request.resource.data.id == resource.data.id &&
+        request.resource.data.creatorUid == resource.data.creatorUid &&
+        request.resource.data.createdAt == resource.data.createdAt &&
+        request.resource.data.updatedAt == request.time &&
+        (
+          (
+            canSendInRoom(resource.data, isPublicThreadAdmin(resource.data)) &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'replyCount',
+              'lastMessagePreview',
+              'updatedAtLabel',
+              'updatedAt'
+            ]) &&
+            request.resource.data.replyCount == resource.data.replyCount + 1
+          ) ||
+          (
+            isPublicThreadAdmin(resource.data) &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'title',
+              'body',
+              'category',
+              'adminsOnly',
+              'pinnedMessage',
+              'updatedAtLabel',
+              'updatedAt'
+            ])
+          ) ||
+          (
+            canSendInRoom(resource.data, isPublicThreadAdmin(resource.data)) &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'pinnedMessage',
+              'updatedAtLabel',
+              'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(discussionId) &&
+        isAuthenticated() &&
+        (resource.data.creatorUid == request.auth.uid || isFounder());
+
+      match /messages/{messageId} {
+        allow get: if isValidId(discussionId) &&
+          isValidId(messageId) &&
+          isAuthenticated();
+        allow list: if isValidId(discussionId) && isAuthenticated();
+        allow create: if isValidId(discussionId) &&
+          isValidId(messageId) &&
+          isAuthenticated() &&
+          exists(/databases/$(database)/documents/discussions/$(discussionId)) &&
+          canSendInRoom(
+            get(/databases/$(database)/documents/discussions/$(discussionId)).data,
+            isPublicThreadAdmin(get(/databases/$(database)/documents/discussions/$(discussionId)).data)
+          ) &&
+          isValidDiscussionMessageCreate(request.resource.data, discussionId, messageId);
+        allow update: if isValidId(discussionId) &&
+          isValidId(messageId) &&
+          isAuthenticated() &&
+          isValidDiscussionMessageUpdate(request.resource.data, resource.data, discussionId, messageId);
+        allow delete: if isValidId(discussionId) &&
+          isValidId(messageId) &&
+          isAuthenticated() &&
+          (
+            resource.data.senderUid == request.auth.uid ||
+            (
+              exists(/databases/$(database)/documents/discussions/$(discussionId)) &&
+              isPublicThreadAdmin(get(/databases/$(database)/documents/discussions/$(discussionId)).data) &&
+              !isTargetFounder(resource.data.senderUid)
+            )
+          );
+      }
+    }
+
+    // 5. Founder-Confirmed Member & Founder Gmail Registry
+    match /roleGrants/{grantId} {
+      allow get: if isValidId(grantId) &&
+        isAuthenticated() &&
+        (
+          resource == null ||
+          (
+            hasAuthEmail() &&
+            resource.data.email == request.auth.token.email.lower()
+          ) ||
+          isFounder()
+        );
+      allow list: if isFounder();
+      allow create: if isValidId(grantId) &&
+        isFounder() &&
+        hasValidRoleGrantFields(request.resource.data, grantId) &&
+        request.resource.data.addedByUid == request.auth.uid &&
+        request.resource.data.createdAt == request.time &&
+        request.resource.data.updatedAt == request.time;
+      allow update: if isValidId(grantId) &&
+        isFounder() &&
+        hasValidRoleGrantFields(request.resource.data, grantId) &&
+        request.resource.data.id == resource.data.id &&
+        request.resource.data.email == resource.data.email &&
+        request.resource.data.createdAt == resource.data.createdAt &&
+        request.resource.data.updatedAt == request.time &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'role',
+          'label',
+          'addedByUid',
+          'addedByEmail',
+          'updatedAt'
+        ]);
+      allow delete: if isValidId(grantId) && isFounder();
+    }
+
+    // 6. Founder Chamber Directives & Editorial Notices
+    match /founderNotices/{noticeId} {
+      allow get: if isValidId(noticeId) && isAuthenticated();
+      allow list: if isAuthenticated();
+      allow create: if isValidId(noticeId) &&
+        isFounder() &&
+        hasValidFounderNoticeFields(request.resource.data, noticeId) &&
+        request.resource.data.authorUid == request.auth.uid &&
+        request.resource.data.createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(noticeId) && isFounder();
+    }
+
+    // 7. Public Essays Published From the App (by Confirmed Founders or Members)
+    match /publishedArticles/{articleId} {
+      allow get: if isValidId(articleId);
+      allow list: if resource.data.status == 'published';
+      allow create: if isValidId(articleId) &&
+        isMemberOrFounder() &&
+        hasValidPublishedArticleFields(request.resource.data, articleId) &&
+        request.resource.data.authorUid == request.auth.uid &&
+        request.resource.data.status == 'published' &&
+        request.resource.data.createdAt == request.time &&
+        request.resource.data.updatedAt == request.time;
+      allow update: if isValidId(articleId) &&
+        hasValidPublishedArticleFields(request.resource.data, articleId) &&
+        request.resource.data.id == resource.data.id &&
+        request.resource.data.authorUid == resource.data.authorUid &&
+        request.resource.data.status == 'published' &&
+        request.resource.data.createdAt == resource.data.createdAt &&
+        request.resource.data.updatedAt == request.time &&
+        (
+          isFounder() ||
+          (isMemberOrFounder() && resource.data.authorUid == request.auth.uid)
+        ) &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'title',
+          'subtitle',
+          'author',
+          'affiliation',
+          'citation',
+          'subject',
+          'column',
+          'featuredTier',
+          'readTimeMinutes',
+          'abstract',
+          'syllabusTakeaway',
+          'rawText',
+          'image',
+          'imageCaption',
+          'video',
+          'videoCaption',
+          'mediaImages',
+          'mediaVideos',
+          'sharedPlatforms',
+          'updatedAt'
+        ]);
+      allow delete: if isValidId(articleId) &&
+        (
+          isFounder() ||
+          (isMemberOrFounder() && resource.data.authorUid == request.auth.uid)
+        );
+    }
+
+    // 8. Contributor Essay Submissions Requiring Approval Under Any Founder's Order
+    match /essaySubmissions/{submissionId} {
+      allow get: if isValidId(submissionId) &&
+        isAuthenticated() &&
+        (resource == null || resource.data.submitterUid == request.auth.uid || isFounder());
+      allow list: if isAuthenticated() &&
+        (resource.data.submitterUid == request.auth.uid || isFounder());
+      allow create: if isValidId(submissionId) &&
+        isAuthenticated() &&
+        hasValidEssaySubmissionFields(request.resource.data, submissionId) &&
+        request.resource.data.submitterUid == request.auth.uid &&
+        request.resource.data.status == 'pending' &&
+        request.resource.data.createdAt == request.time &&
+        request.resource.data.updatedAt == request.time;
+      allow update: if isValidId(submissionId) &&
+        isFounder() &&
+        resource.data.status == 'pending' &&
+        hasValidEssaySubmissionFields(request.resource.data, submissionId) &&
+        request.resource.data.id == resource.data.id &&
+        request.resource.data.submitterUid == resource.data.submitterUid &&
+        request.resource.data.createdAt == resource.data.createdAt &&
+        request.resource.data.updatedAt == request.time &&
+        request.resource.data.status in ['approved', 'declined'] &&
+        request.resource.data.reviewedByUid == request.auth.uid &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'status',
+          'featuredTier',
+          'reviewedByUid',
+          'reviewedByName',
+          'reviewNote',
+          'publishedArticleId',
+          'updatedAt'
+        ]);
+      allow delete: if isValidId(submissionId) &&
+        isAuthenticated() &&
+        (isFounder() || resource.data.submitterUid == request.auth.uid);
+    }
+
+    // 9. Public-to-Signed-In Non-PII Member Directory (Avatars & Peer Discovery)
+    match /memberDirectory/{uid} {
+      allow get: if isValidId(uid) && isAuthenticated();
+      allow list: if isAuthenticated();
+      allow create: if isValidId(uid) &&
+        isOwner(uid) &&
+        hasValidMemberDirectoryFields(request.resource.data, uid) &&
+        isValidMemberDirectoryRole(request.resource.data, uid) &&
+        request.resource.data.createdAt == request.time &&
+        request.resource.data.updatedAt == request.time;
+      allow update: if isValidId(uid) &&
+        isOwner(uid) &&
+        hasValidMemberDirectoryFields(request.resource.data, uid) &&
+        isValidMemberDirectoryRole(request.resource.data, uid) &&
+        request.resource.data.uid == resource.data.uid &&
+        request.resource.data.createdAt == resource.data.createdAt &&
+        request.resource.data.updatedAt == request.time &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'displayName',
+          'lawLevel',
+          'country',
+          'role',
+          'avatarUrl',
+          'isOnline',
+          'lastSeenAtMs',
+          'updatedAt'
+        ]);
+      allow delete: if isValidId(uid) && isOwner(uid);
+    }
+
+    // 10. Private 1:1 and Invite-Only Group Discussions
+    match /privateDiscussions/{chatId} {
+      allow get: if isValidId(chatId) &&
+        isAuthenticated() &&
+        (resource == null || request.auth.uid in resource.data.participantUids);
+      allow list: if isAuthenticated() &&
+        request.auth.uid in resource.data.participantUids;
+      allow create: if isValidId(chatId) &&
+        isAuthenticated() &&
+        hasValidPrivateDiscussionFields(request.resource.data, chatId) &&
+        request.resource.data.creatorUid == request.auth.uid &&
+        request.auth.uid in request.resource.data.participantUids &&
+        request.resource.data.replyCount == 0 &&
+        request.resource.data.createdAt == request.time &&
+        request.resource.data.updatedAt == request.time;
+      allow update: if isValidId(chatId) &&
+        isAuthenticated() &&
+        (request.auth.uid in resource.data.participantUids || isFounder()) &&
+        hasValidPrivateDiscussionFields(request.resource.data, chatId) &&
+        request.resource.data.id == resource.data.id &&
+        request.resource.data.kind == resource.data.kind &&
+        request.resource.data.creatorUid == resource.data.creatorUid &&
+        request.resource.data.createdAt == resource.data.createdAt &&
+        request.resource.data.updatedAt == request.time &&
+        (
+          (
+            canSendInRoom(resource.data, isPrivateChatAdmin(resource.data)) &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'replyCount',
+              'lastMessagePreview',
+              'updatedAtLabel',
+              'updatedAt'
+            ]) &&
+            request.resource.data.replyCount == resource.data.replyCount + 1
+          ) ||
+          (
+            canSendInRoom(resource.data, isPrivateChatAdmin(resource.data)) &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'title',
+              'pinnedMessage',
+              'updatedAtLabel',
+              'updatedAt'
+            ])
+          ) ||
+          (
+            resource.data.kind == 'group' &&
+            isPrivateChatAdmin(resource.data) &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'title',
+              'description',
+              'avatarUrl',
+              'adminsOnly',
+              'adminUids',
+              'participantUids',
+              'participants',
+              'pinnedMessage',
+              'updatedAtLabel',
+              'updatedAt'
+            ])
+          ) ||
+          (
+            resource.data.kind == 'group' &&
+            request.auth.uid in resource.data.participantUids &&
+            !(request.auth.uid in request.resource.data.participantUids) &&
+            request.resource.data.participantUids.size() == resource.data.participantUids.size() - 1 &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'adminUids',
+              'participantUids',
+              'participants',
+              'updatedAtLabel',
+              'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(chatId) &&
+        isAuthenticated() &&
+        (
+          (
+            request.auth.uid in resource.data.participantUids &&
+            (
+              isPrivateChatAdmin(resource.data) ||
+              resource.data.kind == 'dm' ||
+              resource.data.participantUids.size() <= 2
+            )
+          ) ||
+          isFounder()
+        );
+
+      match /messages/{messageId} {
+        allow get: if isValidId(chatId) &&
+          isValidId(messageId) &&
+          isAuthenticated() &&
+          exists(/databases/$(database)/documents/privateDiscussions/$(chatId)) &&
+          (
+            request.auth.uid in get(/databases/$(database)/documents/privateDiscussions/$(chatId)).data.participantUids ||
+            isFounder()
+          );
+        allow list: if isValidId(chatId) &&
+          isAuthenticated() &&
+          exists(/databases/$(database)/documents/privateDiscussions/$(chatId)) &&
+          (
+            request.auth.uid in get(/databases/$(database)/documents/privateDiscussions/$(chatId)).data.participantUids ||
+            isFounder()
+          );
+        allow create: if isValidId(chatId) &&
+          isValidId(messageId) &&
+          isAuthenticated() &&
+          exists(/databases/$(database)/documents/privateDiscussions/$(chatId)) &&
+          request.auth.uid in get(/databases/$(database)/documents/privateDiscussions/$(chatId)).data.participantUids &&
+          canSendInRoom(
+            get(/databases/$(database)/documents/privateDiscussions/$(chatId)).data,
+            isPrivateChatAdmin(get(/databases/$(database)/documents/privateDiscussions/$(chatId)).data)
+          ) &&
+          isValidDiscussionMessageCreate(request.resource.data, chatId, messageId);
+        allow update: if isValidId(chatId) &&
+          isValidId(messageId) &&
+          isAuthenticated() &&
+          exists(/databases/$(database)/documents/privateDiscussions/$(chatId)) &&
+          (
+            request.auth.uid in get(/databases/$(database)/documents/privateDiscussions/$(chatId)).data.participantUids ||
+            isFounder()
+          ) &&
+          isValidDiscussionMessageUpdate(request.resource.data, resource.data, chatId, messageId);
+        allow delete: if isValidId(chatId) &&
+          isValidId(messageId) &&
+          isAuthenticated() &&
+          exists(/databases/$(database)/documents/privateDiscussions/$(chatId)) &&
+          (
+            request.auth.uid in get(/databases/$(database)/documents/privateDiscussions/$(chatId)).data.participantUids ||
+            isFounder()
+          ) &&
+          (
+            resource.data.senderUid == request.auth.uid ||
+            get(/databases/$(database)/documents/privateDiscussions/$(chatId)).data.kind == 'dm' ||
+            (
+              isPrivateChatAdmin(get(/databases/$(database)/documents/privateDiscussions/$(chatId)).data) &&
+              !isTargetFounder(resource.data.senderUid)
+            )
+          );
+      }
+    }
+
+    // 11. Exclusive Founders & Members Private Chamber (Hidden From Readers)
+    match /chamberRooms/{roomId} {
+      allow get: if isValidId(roomId) && isMemberOrFounder();
+      allow list: if isMemberOrFounder();
+      allow create: if isValidId(roomId) &&
+        isMemberOrFounder() &&
+        hasValidChamberRoomFields(request.resource.data, roomId) &&
+        request.resource.data.creatorUid == request.auth.uid &&
+        request.resource.data.replyCount == 0 &&
+        request.resource.data.createdAt == request.time &&
+        request.resource.data.updatedAt == request.time;
+      allow update: if isValidId(roomId) &&
+        isMemberOrFounder() &&
+        hasValidChamberRoomFields(request.resource.data, roomId) &&
+        request.resource.data.id == resource.data.id &&
+        request.resource.data.creatorUid == resource.data.creatorUid &&
+        request.resource.data.createdAt == resource.data.createdAt &&
+        request.resource.data.updatedAt == request.time &&
+        (
+          (
+            canSendInRoom(resource.data, isChamberRoomAdmin(resource.data)) &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'replyCount',
+              'lastMessagePreview',
+              'updatedAtLabel',
+              'updatedAt'
+            ]) &&
+            request.resource.data.replyCount == resource.data.replyCount + 1
+          ) ||
+          (
+            isChamberRoomAdmin(resource.data) &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'title',
+              'description',
+              'avatarUrl',
+              'adminUids',
+              'adminsOnly',
+              'pinnedMessage',
+              'updatedAtLabel',
+              'updatedAt'
+            ])
+          ) ||
+          (
+            canSendInRoom(resource.data, isChamberRoomAdmin(resource.data)) &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'pinnedMessage',
+              'updatedAtLabel',
+              'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(roomId) &&
+        isMemberOrFounder() &&
+        (isChamberRoomAdmin(resource.data) || isFounder());
+
+      match /messages/{messageId} {
+        allow get: if isValidId(roomId) &&
+          isValidId(messageId) &&
+          isMemberOrFounder();
+        allow list: if isValidId(roomId) && isMemberOrFounder();
+        allow create: if isValidId(roomId) &&
+          isValidId(messageId) &&
+          isMemberOrFounder() &&
+          exists(/databases/$(database)/documents/chamberRooms/$(roomId)) &&
+          canSendInRoom(
+            get(/databases/$(database)/documents/chamberRooms/$(roomId)).data,
+            isChamberRoomAdmin(get(/databases/$(database)/documents/chamberRooms/$(roomId)).data)
+          ) &&
+          isValidDiscussionMessageCreate(request.resource.data, roomId, messageId);
+        allow update: if isValidId(roomId) &&
+          isValidId(messageId) &&
+          isMemberOrFounder() &&
+          isValidDiscussionMessageUpdate(request.resource.data, resource.data, roomId, messageId);
+        allow delete: if isValidId(roomId) &&
+          isValidId(messageId) &&
+          isMemberOrFounder() &&
+          (
+            resource.data.senderUid == request.auth.uid ||
+            (
+              exists(/databases/$(database)/documents/chamberRooms/$(roomId)) &&
+              isChamberRoomAdmin(get(/databases/$(database)/documents/chamberRooms/$(roomId)).data) &&
+              !isTargetFounder(resource.data.senderUid)
+            )
+          );
+      }
+
+      match /updates/{updateId} {
+        allow get: if isValidId(roomId) &&
+          isValidId(updateId) &&
+          isMemberOrFounder();
+        allow list: if isValidId(roomId) && isMemberOrFounder();
+        allow create: if isValidId(roomId) &&
+          isValidId(updateId) &&
+          isMemberOrFounder() &&
+          exists(/databases/$(database)/documents/chamberRooms/$(roomId)) &&
+          request.resource.data.keys().hasAll([
+            'id',
+            'roomId',
+            'authorUid',
+            'authorName',
+            'authorTrack',
+            'text',
+            'expiresAtMs',
+            'createdAtLabel',
+            'createdAt'
+          ]) &&
+          request.resource.data.keys().hasOnly([
+            'id',
+            'roomId',
+            'authorUid',
+            'authorName',
+            'authorTrack',
+            'text',
+            'articleId',
+            'articleTitle',
+            'expiresAtMs',
+            'createdAtLabel',
+            'createdAt'
+          ]) &&
+          request.resource.data.id == updateId &&
+          request.resource.data.roomId == roomId &&
+          request.resource.data.authorUid == request.auth.uid &&
+          request.resource.data.authorName is string &&
+          request.resource.data.authorName.size() >= 1 &&
+          request.resource.data.authorName.size() <= 80 &&
+          request.resource.data.authorTrack is string &&
+          request.resource.data.authorTrack.size() >= 1 &&
+          request.resource.data.authorTrack.size() <= 60 &&
+          request.resource.data.text is string &&
+          request.resource.data.text.size() >= 1 &&
+          request.resource.data.text.size() <= 360 &&
+          (!('articleId' in request.resource.data) || (request.resource.data.articleId is string && request.resource.data.articleId.size() <= 160)) &&
+          (!('articleTitle' in request.resource.data) || (request.resource.data.articleTitle is string && request.resource.data.articleTitle.size() <= 180)) &&
+          request.resource.data.expiresAtMs is int &&
+          request.resource.data.expiresAtMs >= 0 &&
+          request.resource.data.createdAtLabel is string &&
+          request.resource.data.createdAtLabel.size() >= 1 &&
+          request.resource.data.createdAtLabel.size() <= 40 &&
+          request.resource.data.createdAt == request.time;
+        allow update: if false;
+        allow delete: if isValidId(roomId) &&
+          isValidId(updateId) &&
+          isMemberOrFounder() &&
+          (
+            resource.data.authorUid == request.auth.uid ||
+            isFounder() ||
+            (
+              exists(/databases/$(database)/documents/chamberRooms/$(roomId)) &&
+              isChamberRoomAdmin(get(/databases/$(database)/documents/chamberRooms/$(roomId)).data)
+            )
+          );
+      }
+    }
+
+    // 12. Mirrored Cross-Instance Discussion Files & Chunks
+    match /discussionFiles/{fileId} {
+      allow get: if isValidId(fileId);
+      allow list: if false;
+      allow create: if isValidId(fileId) &&
+        isAuthenticated() &&
+        hasValidDiscussionFileFields(request.resource.data, fileId) &&
+        request.resource.data.uploaderUid == request.auth.uid &&
+        request.resource.data.createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(fileId) &&
+        isAuthenticated() &&
+        (resource.data.uploaderUid == request.auth.uid || isFounder());
+
+      match /chunks/{chunkId} {
+        allow get: if isValidId(fileId) && isValidId(chunkId);
+        allow list: if isValidId(fileId);
+        allow create: if isValidId(fileId) &&
+          isValidId(chunkId) &&
+          isAuthenticated() &&
+          exists(/databases/$(database)/documents/discussionFiles/$(fileId)) &&
+          get(/databases/$(database)/documents/discussionFiles/$(fileId)).data.uploaderUid == request.auth.uid &&
+          hasValidDiscussionFileChunkFields(request.resource.data, fileId, chunkId);
+        allow update: if false;
+        allow delete: if isValidId(fileId) &&
+          isAuthenticated() &&
+          (
+            get(/databases/$(database)/documents/discussionFiles/$(fileId)).data.uploaderUid == request.auth.uid ||
+            isFounder()
+          );
+      }
+    }
+
+    function hasValidEssayReactionVoteFields(data, articleId, voterUid) {
+      return data.keys().hasAll([
+          'uid',
+          'articleId',
+          'reaction',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid',
+          'articleId',
+          'reaction',
+          'updatedAt'
+        ]) &&
+        data.uid == voterUid &&
+        data.articleId == articleId &&
+        data.reaction in ['applaud', 'insightful', 'debate'] &&
+        data.updatedAt is timestamp;
+    }
+
+    // 13. Editorial Reactions per Essay
+    match /essayReactions/{articleId}/votes/{voterUid} {
+      allow get, list: if isValidId(articleId) && isAuthenticated();
+      allow create: if isValidId(articleId) &&
+        isValidId(voterUid) &&
+        isOwner(voterUid) &&
+        hasValidEssayReactionVoteFields(request.resource.data, articleId, voterUid) &&
+        request.resource.data.updatedAt == request.time;
+      allow update: if isValidId(articleId) &&
+        isValidId(voterUid) &&
+        isOwner(voterUid) &&
+        hasValidEssayReactionVoteFields(request.resource.data, articleId, voterUid) &&
+        request.resource.data.uid == resource.data.uid &&
+        request.resource.data.articleId == resource.data.articleId &&
+        request.resource.data.updatedAt == request.time &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reaction', 'updatedAt']);
+      allow delete: if isValidId(articleId) &&
+        isValidId(voterUid) &&
+        isOwner(voterUid);
+    }
+
+    function hasValidUserReportFields(data, reportId) {
+      return data.keys().hasAll([
+          'id',
+          'targetUid',
+          'targetName',
+          'reporterUid',
+          'reporterName',
+          'reason',
+          'details',
+          'reportedAtMs',
+          'createdAtLabel',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id',
+          'targetUid',
+          'targetName',
+          'reporterUid',
+          'reporterName',
+          'reason',
+          'details',
+          'contextRoomId',
+          'contextMessageId',
+          'reportedAtMs',
+          'createdAtLabel',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.id == reportId &&
+        data.targetUid is string &&
+        data.targetUid.size() >= 1 &&
+        data.targetUid.size() <= 128 &&
+        isValidId(data.targetUid) &&
+        data.targetName is string &&
+        data.targetName.size() >= 1 &&
+        data.targetName.size() <= 80 &&
+        data.reporterUid is string &&
+        data.reporterUid.size() >= 1 &&
+        data.reporterUid.size() <= 128 &&
+        isValidId(data.reporterUid) &&
+        data.reporterName is string &&
+        data.reporterName.size() >= 1 &&
+        data.reporterName.size() <= 80 &&
+        data.reason in [
+          'harassment',
+          'spam',
+          'hate_speech',
+          'impersonation',
+          'inappropriate_content',
+          'scam_fraud',
+          'other'
+        ] &&
+        data.details is string &&
+        data.details.size() <= 500 &&
+        (!('contextRoomId' in data) || (data.contextRoomId is string && data.contextRoomId.size() <= 128)) &&
+        (!('contextMessageId' in data) || (data.contextMessageId is string && data.contextMessageId.size() <= 128)) &&
+        data.reportedAtMs is int &&
+        data.reportedAtMs >= 0 &&
+        data.reportedAtMs <= 9999999999999 &&
+        data.createdAtLabel is string &&
+        data.createdAtLabel.size() >= 1 &&
+        data.createdAtLabel.size() <= 40 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function hasValidUserModerationFields(data, userId) {
+      return data.keys().hasAll([
+          'uid',
+          'weeklyReportTimestamps',
+          'weeklyReportCount',
+          'suspendedUntilMs',
+          'suspensionCount',
+          'lastReportReason',
+          'lastReportedAtMs',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid',
+          'weeklyReportTimestamps',
+          'weeklyReportCount',
+          'suspendedUntilMs',
+          'suspensionCount',
+          'lastReportReason',
+          'lastReportedAtMs',
+          'appealNote',
+          'appealSubmittedAtMs',
+          'updatedAt'
+        ]) &&
+        data.uid == userId &&
+        data.weeklyReportTimestamps is list &&
+        data.weeklyReportTimestamps.size() <= 50 &&
+        (data.weeklyReportTimestamps.size() == 0 || data.weeklyReportTimestamps[0] is int) &&
+        data.weeklyReportCount is int &&
+        data.weeklyReportCount >= 0 &&
+        data.weeklyReportCount <= 50 &&
+        data.suspendedUntilMs is int &&
+        data.suspendedUntilMs >= 0 &&
+        data.suspendedUntilMs <= 9999999999999 &&
+        data.suspensionCount is int &&
+        data.suspensionCount >= 0 &&
+        data.suspensionCount <= 1000 &&
+        data.lastReportReason is string &&
+        data.lastReportReason.size() <= 80 &&
+        data.lastReportedAtMs is int &&
+        data.lastReportedAtMs >= 0 &&
+        data.lastReportedAtMs <= 9999999999999 &&
+        (!('appealNote' in data) || (data.appealNote is string && data.appealNote.size() <= 600)) &&
+        (!('appealSubmittedAtMs' in data) || (data.appealSubmittedAtMs is int && data.appealSubmittedAtMs >= 0 && data.appealSubmittedAtMs <= 9999999999999)) &&
+        data.updatedAt is timestamp;
+    }
+
+    // 14. User Safety Reports (1 active report per reporter per target per 7-day window)
+    match /userReports/{reportId} {
+      allow get: if isValidId(reportId) &&
+        isAuthenticated() &&
+        (
+          resource == null ||
+          resource.data.reporterUid == request.auth.uid ||
+          resource.data.targetUid == request.auth.uid ||
+          isFounder()
+        );
+      allow list: if isAuthenticated() &&
+        (
+          resource.data.reporterUid == request.auth.uid ||
+          resource.data.targetUid == request.auth.uid ||
+          isFounder()
+        );
+      allow create: if isValidId(reportId) &&
+        isAuthenticated() &&
+        hasValidUserReportFields(request.resource.data, reportId) &&
+        request.resource.data.reporterUid == request.auth.uid &&
+        request.resource.data.targetUid != request.auth.uid &&
+        reportId == (request.resource.data.targetUid + '__' + request.auth.uid) &&
+        request.resource.data.createdAt == request.time &&
+        request.resource.data.updatedAt == request.time;
+      allow update: if isValidId(reportId) &&
+        isAuthenticated() &&
+        hasValidUserReportFields(request.resource.data, reportId) &&
+        request.resource.data.id == resource.data.id &&
+        request.resource.data.reporterUid == resource.data.reporterUid &&
+        request.resource.data.targetUid == resource.data.targetUid &&
+        request.resource.data.reporterUid == request.auth.uid &&
+        request.resource.data.createdAt == resource.data.createdAt &&
+        request.resource.data.updatedAt == request.time &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'targetName',
+          'reporterName',
+          'reason',
+          'details',
+          'contextRoomId',
+          'contextMessageId',
+          'reportedAtMs',
+          'createdAtLabel',
+          'updatedAt'
+        ]);
+      allow delete: if isValidId(reportId) && isFounder();
+    }
+
+    // 15. User Moderation & Automated 8-Hour Suspension (>5 Weekly Reports)
+    match /userModeration/{userId} {
+      allow get: if isValidId(userId) && isAuthenticated();
+      allow list: if isFounder();
+      allow create: if isValidId(userId) &&
+        isAuthenticated() &&
+        hasValidUserModerationFields(request.resource.data, userId) &&
+        request.resource.data.uid == userId &&
+        request.resource.data.updatedAt == request.time &&
+        (
+          isFounder() ||
+          (
+            request.auth.uid != userId &&
+            existsAfter(/databases/$(database)/documents/userReports/$(userId + '__' + request.auth.uid))
+          )
+        );
+      allow update: if isValidId(userId) &&
+        isAuthenticated() &&
+        hasValidUserModerationFields(request.resource.data, userId) &&
+        request.resource.data.uid == resource.data.uid &&
+        request.resource.data.updatedAt == request.time &&
+        (
+          isFounder() ||
+          (
+            isOwner(userId) &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'appealNote',
+              'appealSubmittedAtMs',
+              'updatedAt'
+            ])
+          ) ||
+          (
+            request.auth.uid != userId &&
+            existsAfter(/databases/$(database)/documents/userReports/$(userId + '__' + request.auth.uid))
+          )
+        );
+      allow delete: if isValidId(userId) && isFounder();
+    }
+  }
+}

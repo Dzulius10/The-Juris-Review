@@ -1,0 +1,78 @@
+{
+  "id": "/",
+  "name": "The Juris Review — Legal Writing & Review",
+  "short_name": "Juris Review",
+  "description": "A scholarly legal reading journal, study streak tracker, peer discussions, and AI-assisted case study companion.",
+  "theme_color": "#000000",
+  "background_color": "#000000",
+  "display": "standalone",
+  "start_url": "/",
+  "scope": "/",
+  "gcm_sender_id": "103953800507",
+  "icons": [
+    {
+      "src": "/pwa-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-maskable-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Ask AI Instant",
+      "short_name": "Ask AI",
+      "description": "Open fast legal research & question answering.",
+      "url": "/?view=ask",
+      "icons": [{ "src": "/pwa-192x192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "Peer Discussions",
+      "short_name": "Discussions",
+      "description": "Jump into law student study rooms and voice notes.",
+      "url": "/?view=discussions",
+      "icons": [{ "src": "/pwa-192x192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "Study Progress",
+      "short_name": "Progress",
+      "description": "Review daily reading goals and streak analytics.",
+      "url": "/?view=progress",
+      "icons": [{ "src": "/pwa-192x192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "Add Case / Note",
+      "short_name": "Add Note",
+      "description": "Import a judgment, statute, or lecture note.",
+      "url": "/?action=import",
+      "icons": [{ "src": "/pwa-192x192.png", "sizes": "192x192", "type": "image/png" }]
+    }
+  ],
+  "share_target": {
+    "action": "/?action=share",
+    "method": "POST",
+    "enctype": "multipart/form-data",
+    "params": {
+      "title": "title",
+      "text": "text",
+      "url": "url",
+      "files": [
+        {
+          "name": "image",
+          "accept": ["image/png", "image/jpeg", "image/webp", "image/gif"]
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,2294 @@
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
+import {
+  ArrowLeft,
+  Bookmark,
+  BookOpenText,
+  Check,
+  CheckCircle2,
+  Copy,
+  Download,
+  ExternalLink,
+  Flame,
+  Forward,
+  Layers,
+  Lightbulb,
+  Link2,
+  ListPlus,
+  Loader2,
+  Maximize2,
+  MessageSquareText,
+  Minimize2,
+  MoreHorizontal,
+  NotebookPen,
+  Printer,
+  Quote,
+  SlidersHorizontal,
+  Sparkles,
+  ThumbsUp,
+  User,
+  X,
+} from "lucide-react";
+import { subscribeEssayReactions, toggleEssayReaction } from "../firebase";
+import { getAuthorProfile } from "../data/authors";
+import {
+  EditorialReactionType,
+  EssayReactionCounts,
+  ExplainResult,
+  Flashcard,
+  JournalArticle,
+  MarginNote,
+  ReaderFontSize,
+  ReaderPreferences,
+  StudentProfile,
+} from "../types/journal";
+import {
+  buildEssayShareUrl,
+  generateEssayDiscussionPrompts,
+} from "../utils/articleText";
+import {
+  buildPrintableEssayHtml,
+  downloadPrintableEssayHtml,
+  triggerIframePrint,
+} from "../utils/printEssay";
+import { tjrLogoUrl } from "../assets/media";
+import { EditorialImage } from "./EditorialImage";
+import { SocialSyndicationPanel } from "./SocialSyndicationPanel";
+import { CompanionTab, StudyCompanion } from "./StudyCompanion";
+import { StudySessionOverlay } from "./StudySessionOverlay";
+import { fetchWithNetworkRetry, formatClientAiError } from "../utils/aiFetch";
+import { SocialPlatformId } from "../utils/socialSyndication";
+import { ListenEssayBar } from "./ListenEssayBar";
+import { QuoteCardModal } from "./QuoteCardModal";
+import { RejoinderSection } from "./RejoinderSection";
+import { extractLegalCitations } from "../utils/legalCitations";
+
+interface ReaderViewProps {
+  article: JournalArticle;
+  allArticles?: JournalArticle[];
+  onOpenArticle?: (articleId: string) => void;
+  profile?: StudentProfile | null;
+  isBookmarked: boolean;
+  isEndorsed: boolean;
+  isQueued?: boolean;
+  readingProgressPct?: number;
+  highlightQuote?: string | null;
+  focusMode?: boolean;
+  preferences: ReaderPreferences;
+  notes: MarginNote[];
+  todayStudySeconds?: number;
+  dailyGoalMinutes?: number;
+  currentStreakDays?: number;
+  onToggleFocusMode?: () => void;
+  onRecordStudySeconds?: (delta: number) => void;
+  onOpenProgress?: () => void;
+  onMarkPlatformShared?: (
+    articleId: string,
+    platformId: SocialPlatformId
+  ) => Promise<void> | void;
+  onBack: () => void;
+  onToggleBookmark: () => void;
+  onToggleEndorse: () => void;
+  onToggleQueue?: () => void;
+  onToggleReadComplete?: () => void;
+  onOpenSendToDiscussion?: (opts?: {
+    quotedText?: string;
+    initialComment?: string;
+    promptAngle?: string;
+  }) => void;
+  onOpenAuthorProfile?: (authorName: string) => void;
+  onOpenAuth?: (mode: "login" | "signup") => void;
+  onUpdatePreferences: (next: ReaderPreferences) => void;
+  onProgressChange: (percent: number) => void;
+  onAddNote: (
+    excerpt: string,
+    note: string,
+    aiSummary?: string,
+    articleId?: string
+  ) => void;
+  onDeleteNote: (noteId: string) => void;
+  onSaveFlashcard?: (card: Flashcard) => Promise<void> | void;
+}
+
+export function ReaderView({
+  article,
+  allArticles = [],
+  onOpenArticle,
+  profile = null,
+  isBookmarked,
+  isEndorsed,
+  isQueued = false,
+  readingProgressPct = 0,
+  highlightQuote = null,
+  focusMode = false,
+  preferences,
+  notes,
+  todayStudySeconds = 0,
+  dailyGoalMinutes = 30,
+  currentStreakDays = 0,
+  onToggleFocusMode,
+  onRecordStudySeconds,
+  onOpenProgress,
+  onMarkPlatformShared,
+  onBack,
+  onToggleBookmark,
+  onToggleEndorse,
+  onToggleQueue,
+  onToggleReadComplete,
+  onOpenSendToDiscussion,
+  onOpenAuthorProfile,
+  onOpenAuth,
+  onUpdatePreferences,
+  onProgressChange,
+  onAddNote,
+  onDeleteNote,
+  onSaveFlashcard,
+}: ReaderViewProps) {
+  const [scrollPercent, setScrollPercent] = useState(0);
+  const [sessionSeconds, setSessionSeconds] = useState(0);
+  const [unsyncedSeconds, setUnsyncedSeconds] = useState(0);
+  const [isTimerPaused, setIsTimerPaused] = useState(false);
+  const [showPrefs, setShowPrefs] = useState(false);
+  const [showMobileTools, setShowMobileTools] = useState(false);
+  const [printPreviewHtml, setPrintPreviewHtml] = useState<string | null>(null);
+  const [mobileCompanionOpen, setMobileCompanionOpen] = useState(false);
+  const [companionTab, setCompanionTab] = useState<CompanionTab>("tutor");
+  const [highlightedFootnote, setHighlightedFootnote] = useState<number | null>(null);
+  const [citationPeek, setCitationPeek] = useState<{
+    title: string;
+    type: "case" | "statute" | "footnote";
+    detail: string;
+    fnId?: number;
+  } | null>(null);
+  const [activeParagraphKey, setActiveParagraphKey] = useState<string | null>(null);
+  const [quoteImageText, setQuoteImageText] = useState<string | null>(null);
+
+  const [selectionBox, setSelectionBox] = useState<{
+    text: string;
+    top: number;
+    left: number;
+  } | null>(null);
+
+  const [pendingExplain, setPendingExplain] = useState<{
+    selection: string;
+    loading: boolean;
+    result: ExplainResult | null;
+    error: string | null;
+  } | null>(null);
+
+  const [flashcardModalOpen, setFlashcardModalOpen] = useState(false);
+  const [flashcardTerm, setFlashcardTerm] = useState("");
+  const [flashcardDefinition, setFlashcardDefinition] = useState("");
+  const [flashcardExample, setFlashcardExample] = useState("");
+  const [flashcardAiLoading, setFlashcardAiLoading] = useState(false);
+  const [flashcardSaving, setFlashcardSaving] = useState(false);
+  const [flashcardError, setFlashcardError] = useState<string | null>(null);
+  const [flashcardToast, setFlashcardToast] = useState<string | null>(null);
+  const [reactions, setReactions] = useState<EssayReactionCounts>({
+    applaud: 0,
+    insightful: 0,
+    debate: 0,
+    myReaction: null,
+  });
+  const [reactingType, setReactingType] = useState<EditorialReactionType | null>(null);
+  const [likeToDiscussOpen, setLikeToDiscussOpen] = useState(false);
+  const [linkCopied, setLinkCopied] = useState(false);
+  const [activeHighlightedQuote, setActiveHighlightedQuote] = useState<string | null>(null);
+
+  const proseContainerRef = useRef<HTMLDivElement>(null);
+  const unsyncedRef = useRef(0);
+  const recordStudyRef = useRef(onRecordStudySeconds);
+  recordStudyRef.current = onRecordStudySeconds;
+
+  useEffect(() => {
+    setSessionSeconds(0);
+    setUnsyncedSeconds(0);
+    unsyncedRef.current = 0;
+    setCitationPeek(null);
+    setHighlightedFootnote(null);
+  }, [article.id]);
+
+  useEffect(() => {
+    if (isTimerPaused) {
+      if (unsyncedRef.current > 0) {
+        const flush = unsyncedRef.current;
+        unsyncedRef.current = 0;
+        setUnsyncedSeconds(0);
+        recordStudyRef.current?.(flush);
+      }
+      return;
+    }
+
+    const timer = window.setInterval(() => {
+      if (document.hidden) return;
+      setSessionSeconds((prev) => prev + 1);
+      unsyncedRef.current += 1;
+      if (unsyncedRef.current >= 5) {
+        const delta = unsyncedRef.current;
+        unsyncedRef.current = 0;
+        setUnsyncedSeconds(0);
+        recordStudyRef.current?.(delta);
+      } else {
+        setUnsyncedSeconds(unsyncedRef.current);
+      }
+    }, 1000);
+
+    return () => {
+      window.clearInterval(timer);
+      if (unsyncedRef.current > 0) {
+        const flush = unsyncedRef.current;
+        unsyncedRef.current = 0;
+        setUnsyncedSeconds(0);
+        recordStudyRef.current?.(flush);
+      }
+    };
+  }, [article.id, isTimerPaused]);
+
+  useEffect(() => {
+    setPendingExplain(null);
+    setSelectionBox(null);
+    setHighlightedFootnote(null);
+    setScrollPercent(0);
+    window.scrollTo({ top: 0, behavior: "auto" });
+
+    let cancelled = false;
+
+    const measureProgress = () => {
+      if (cancelled) return;
+      const doc = document.documentElement;
+      const total = doc.scrollHeight - window.innerHeight;
+      if (total <= 0) {
+        setScrollPercent(100);
+        onProgressChange(100);
+        return;
+      }
+      const pct = Math.min(100, Math.max(0, Math.round((window.scrollY / total) * 100)));
+      setScrollPercent(pct);
+      if (pct > 0) {
+        onProgressChange(pct);
+      }
+    };
+
+    const rafId = window.requestAnimationFrame(measureProgress);
+    window.addEventListener("scroll", measureProgress, { passive: true });
+    return () => {
+      cancelled = true;
+      window.cancelAnimationFrame(rafId);
+      window.removeEventListener("scroll", measureProgress);
+    };
+  }, [article.id, onProgressChange]);
+
+  useEffect(() => {
+    setActiveParagraphKey(null);
+    setLikeToDiscussOpen(false);
+    setLinkCopied(false);
+  }, [article.id]);
+
+  useEffect(() => {
+    return subscribeEssayReactions(article.id, profile?.uid, (counts) => {
+      setReactions(counts);
+    });
+  }, [article.id, profile?.uid]);
+
+  useEffect(() => {
+    if (!highlightQuote || !highlightQuote.trim()) {
+      setActiveHighlightedQuote(null);
+      return;
+    }
+    const normalizedNeedle = highlightQuote.trim().toLowerCase().slice(0, 48);
+    setActiveHighlightedQuote(highlightQuote.trim());
+    const timer = window.setTimeout(() => {
+      const container = proseContainerRef.current;
+      if (!container) return;
+      const paragraphs = Array.from(container.querySelectorAll("p"));
+      const match = paragraphs.find((p) =>
+        (p.textContent || "").toLowerCase().includes(normalizedNeedle)
+      );
+      if (match) {
+        match.scrollIntoView({ behavior: "smooth", block: "center" });
+      }
+    }, 160);
+    return () => window.clearTimeout(timer);
+  }, [article.id, highlightQuote]);
+
+  const handleEditorialReaction = async (reaction: EditorialReactionType) => {
+    if (!profile?.uid) {
+      onOpenAuth?.("login");
+      return;
+    }
+    setReactingType(reaction);
+    try {
+      const nextMine = await toggleEssayReaction(
+        article.id,
+        profile.uid,
+        reaction,
+        reactions.myReaction
+      );
+      if (nextMine) {
+        setLikeToDiscussOpen(true);
+      }
+    } catch {
+      // Ignore transient error; snapshot keeps UI accurate
+    } finally {
+      setReactingType(null);
+    }
+  };
+
+  const handleCopyEssayLink = async () => {
+    const shareUrl = buildEssayShareUrl(article.id);
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      setLinkCopied(true);
+      window.setTimeout(() => setLinkCopied(false), 2200);
+    } catch {
+      // ignore clipboard error
+    }
+  };
+
+  const authorProfile = getAuthorProfile(article.author, article);
+  const discussionPrompts = generateEssayDiscussionPrompts(article);
+  const isMarkedRead = readingProgressPct >= 95;
+
+  useEffect(() => {
+    if (focusMode) {
+      setMobileCompanionOpen(false);
+    }
+  }, [focusMode]);
+
+  useEffect(() => {
+    if (!onToggleFocusMode) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName?.toLowerCase();
+      if (tag === "input" || tag === "textarea" || tag === "select" || target?.isContentEditable) {
+        return;
+      }
+      if (e.key === "Escape" && focusMode) {
+        e.preventDefault();
+        onToggleFocusMode();
+      } else if ((e.key === "f" || e.key === "F") && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        e.preventDefault();
+        onToggleFocusMode();
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [focusMode, onToggleFocusMode]);
+
+  useEffect(() => {
+    const handleMouseUp = () => {
+      const sel = window.getSelection();
+      if (!sel || sel.isCollapsed) {
+        setSelectionBox(null);
+        return;
+      }
+      const text = sel.toString().trim();
+      if (text.length < 4 || text.length > 1200) {
+        setSelectionBox(null);
+        return;
+      }
+      const container = proseContainerRef.current;
+      if (!container || !sel.anchorNode || !container.contains(sel.anchorNode)) {
+        setSelectionBox(null);
+        return;
+      }
+      const range = sel.getRangeAt(0);
+      const rect = range.getBoundingClientRect();
+      setSelectionBox({
+        text,
+        top: Math.max(76, rect.top - 48),
+        left: Math.min(window.innerWidth - 336, Math.max(12, rect.left + rect.width / 2 - 156)),
+      });
+    };
+
+    document.addEventListener("mouseup", handleMouseUp);
+    return () => document.removeEventListener("mouseup", handleMouseUp);
+  }, []);
+
+  const requestExplanation = async (text: string, surroundingExcerpt?: string) => {
+    setSelectionBox(null);
+    setCompanionTab("tutor");
+    setMobileCompanionOpen(true);
+
+    setPendingExplain({
+      selection: text,
+      loading: true,
+      result: null,
+      error: null,
+    });
+
+    try {
+      const response = await fetchWithNetworkRetry(
+        "/api/ai/explain",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            selection: text,
+            articleTitle: article.title,
+            articleCitation: article.citation,
+            articleExcerpt: surroundingExcerpt ?? article.abstract,
+          }),
+        },
+        2
+      );
+
+      const data = (await response.json()) as ExplainResult & { error?: string };
+      if (!response.ok) {
+        throw new Error(data.error || "Failed to explain passage.");
+      }
+      setPendingExplain({
+        selection: text,
+        loading: false,
+        result: data,
+        error: null,
+      });
+    } catch (err) {
+      setPendingExplain({
+        selection: text,
+        loading: false,
+        result: null,
+        error: formatClientAiError(err, "Failed to explain passage."),
+      });
+    }
+  };
+
+  const handleSaveSelectionNote = (text: string) => {
+    setSelectionBox(null);
+    onAddNote(text, "Highlighted passage for seminar review.");
+    setCompanionTab("notes");
+    setMobileCompanionOpen(true);
+  };
+
+  const handleOpenFlashcardFromSelection = (text: string) => {
+    setSelectionBox(null);
+    const trimmed = text.trim();
+    const isShortTerm = trimmed.length <= 90 && !trimmed.includes("\n");
+    setFlashcardTerm(isShortTerm ? trimmed : "");
+    setFlashcardDefinition(isShortTerm ? "" : trimmed);
+    setFlashcardExample(article.citation ? `Authority: ${article.citation}` : "");
+    setFlashcardError(null);
+    setFlashcardModalOpen(true);
+  };
+
+  const handleAiDraftFlashcard = async () => {
+    const queryText = flashcardTerm.trim() || flashcardDefinition.trim();
+    if (!queryText) return;
+    setFlashcardError(null);
+    setFlashcardAiLoading(true);
+    try {
+      const response = await fetchWithNetworkRetry(
+        "/api/ai/explain",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            selection: queryText,
+            articleTitle: article.title,
+            articleCitation: article.citation,
+            articleExcerpt: article.abstract,
+          }),
+        },
+        2
+      );
+      const data = (await response.json()) as ExplainResult & { error?: string };
+      if (!response.ok) {
+        throw new Error(data.error || "Unable to draft flashcard answer.");
+      }
+      if (!flashcardTerm.trim() && data.keyTerms?.[0]?.term) {
+        setFlashcardTerm(data.keyTerms[0].term);
+      }
+      if (data.explanation) {
+        setFlashcardDefinition(data.explanation);
+      }
+      if (data.doctrinalSignificance) {
+        setFlashcardExample(data.doctrinalSignificance);
+      }
+    } catch (err) {
+      setFlashcardError(
+        formatClientAiError(err, "Could not draft definition automatically.")
+      );
+    } finally {
+      setFlashcardAiLoading(false);
+    }
+  };
+
+  const handleSaveFlashcardModal = async () => {
+    if (!onSaveFlashcard) return;
+    if (!flashcardTerm.trim() || !flashcardDefinition.trim()) {
+      setFlashcardError("Enter both a legal term/concept and its definition.");
+      return;
+    }
+    setFlashcardSaving(true);
+    setFlashcardError(null);
+    try {
+      await onSaveFlashcard({
+        id: `fc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        term: flashcardTerm.trim().slice(0, 240),
+        definition: flashcardDefinition.trim().slice(0, 4000),
+        example: flashcardExample.trim()
+          ? flashcardExample.trim().slice(0, 1500)
+          : undefined,
+        articleId: article.id,
+        articleTitle: article.title,
+        subject: article.subject || "General Law",
+        timesReviewed: 0,
+        timesCorrect: 0,
+        mastered: false,
+        createdAt: new Date().toLocaleDateString("en-US", {
+          month: "short",
+          day: "numeric",
+        }),
+        updatedAtMs: Date.now(),
+      });
+      setFlashcardModalOpen(false);
+      setFlashcardToast(`Saved flashcard: ${flashcardTerm.trim().slice(0, 40)}`);
+      window.setTimeout(() => setFlashcardToast(null), 3200);
+    } catch (err) {
+      setFlashcardError(
+        err instanceof Error ? err.message : "Failed to save flashcard."
+      );
+    } finally {
+      setFlashcardSaving(false);
+    }
+  };
+
+  const jumpToFootnote = (fnId: number) => {
+    setHighlightedFootnote(fnId);
+    const el = document.getElementById(`footnote-${fnId}`);
+    if (el) {
+      el.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+  };
+
+  const openFootnotePeek = (fnId: number) => {
+    const matched = article.footnotes.find((f) => f.id === fnId);
+    if (!matched) {
+      jumpToFootnote(fnId);
+      return;
+    }
+    setCitationPeek({
+      title: `[${matched.id}] ${matched.citation}`,
+      type: "footnote",
+      detail: matched.note || "Referenced authority in essay footnotes.",
+      fnId: matched.id,
+    });
+  };
+
+  const openLegalAuthorityPeek = (
+    raw: string,
+    type: "case" | "statute" | "citation"
+  ) => {
+    const lower = raw.toLowerCase();
+    const matchedFootnote = article.footnotes.find(
+      (f) =>
+        f.citation.toLowerCase().includes(lower) ||
+        f.note.toLowerCase().includes(lower)
+    );
+    setCitationPeek({
+      title: raw,
+      type: type === "statute" ? "statute" : "case",
+      detail: matchedFootnote
+        ? `${matchedFootnote.citation}. ${matchedFootnote.note}`
+        : `${
+            type === "statute" ? "Statutory provision" : "Judicial authority"
+          } cited in “${article.title}” (${article.citation}).`,
+      fnId: matchedFootnote?.id,
+    });
+  };
+
+  const renderTextWithLegalCitations = (
+    segment: string,
+    keyPrefix: string
+  ) => {
+    const citations = extractLegalCitations(segment);
+    if (citations.length === 0) {
+      return <Fragment key={keyPrefix}>{segment}</Fragment>;
+    }
+    const nodes: React.ReactNode[] = [];
+    let cursor = 0;
+    let guard = 0;
+    while (cursor < segment.length && guard < 40) {
+      guard += 1;
+      let earliestIdx = -1;
+      let earliestMatch: (typeof citations)[number] | null = null;
+      for (const c of citations) {
+        const foundAt = segment.indexOf(c.raw, cursor);
+        if (foundAt !== -1 && (earliestIdx === -1 || foundAt < earliestIdx)) {
+          earliestIdx = foundAt;
+          earliestMatch = c;
+        }
+      }
+      if (earliestIdx === -1 || !earliestMatch) {
+        nodes.push(
+          <Fragment key={`${keyPrefix}-tail`}>{segment.slice(cursor)}</Fragment>
+        );
+        break;
+      }
+      if (earliestIdx > cursor) {
+        nodes.push(
+          <Fragment key={`${keyPrefix}-pre-${cursor}`}>
+            {segment.slice(cursor, earliestIdx)}
+          </Fragment>
+        );
+      }
+      const matchRef = earliestMatch;
+      nodes.push(
+        <button
+          key={`${keyPrefix}-cit-${earliestIdx}`}
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            openLegalAuthorityPeek(matchRef.raw, matchRef.type);
+          }}
+          title={`Inspect ${matchRef.type === "statute" ? "statutory" : "case"} authority`}
+          className="inline underline decoration-dotted decoration-neutral-400 underline-offset-4 hover:decoration-white hover:text-white cursor-pointer transition-colors"
+        >
+          {matchRef.raw}
+        </button>
+      );
+      cursor = earliestIdx + matchRef.raw.length;
+    }
+    return <Fragment key={keyPrefix}>{nodes}</Fragment>;
+  };
+
+  const renderParagraphWithFootnotes = (text: string) => {
+    const parts = text.split(/(\[\d+\])/g);
+    return parts.map((part, idx) => {
+      const match = part.match(/^\[(\d+)\]$/);
+      if (!match) {
+        return renderTextWithLegalCitations(part, `seg-${idx}`);
+      }
+      const num = Number(match[1]);
+      return (
+        <sup key={idx} className="mx-0.5">
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              openFootnotePeek(num);
+            }}
+            aria-label={`Peek footnote ${num}`}
+            className="font-mono text-[11px] font-semibold text-black dark:text-white underline hover:opacity-70 px-0.5 cursor-pointer"
+          >
+            [{num}]
+          </button>
+        </sup>
+      );
+    });
+  };
+
+  const { seriesName, seriesEssays, currentSeriesIndex, nextSeriesEssay } = (() => {
+    const list = allArticles.length > 0 ? allArticles : [article];
+    if (article.series) {
+      const matched = list
+        .filter((a) => a.series === article.series)
+        .sort((a, b) => (a.seriesOrder ?? 999) - (b.seriesOrder ?? 999));
+      const idx = matched.findIndex((a) => a.id === article.id);
+      return {
+        seriesName: article.series,
+        seriesEssays: matched,
+        currentSeriesIndex: idx,
+        nextSeriesEssay:
+          idx >= 0 && idx + 1 < matched.length ? matched[idx + 1] : null,
+      };
+    }
+    const groupKey = article.column || article.subject;
+    const matched = list.filter((a) =>
+      article.column ? a.column === article.column : a.subject === article.subject
+    );
+    const idx = matched.findIndex((a) => a.id === article.id);
+    return {
+      seriesName: `${groupKey} Series`,
+      seriesEssays: matched.length > 1 ? matched : [],
+      currentSeriesIndex: idx,
+      nextSeriesEssay:
+        matched.length > 1 && idx >= 0 && idx + 1 < matched.length
+          ? matched[idx + 1]
+          : null,
+    };
+  })();
+
+  const proseSizeClass =
+    preferences.fontSize === "sm"
+      ? "text-[16px] leading-[1.74]"
+      : preferences.fontSize === "lg"
+        ? "text-[20px] leading-[1.84]"
+        : "text-[18px] leading-[1.8]";
+
+  return (
+    <div className="min-h-screen relative">
+      {/* Print-Only Juris Review Logo Watermark (repeats behind every printed page) */}
+      <div
+        aria-hidden="true"
+        className="hidden print:flex print:fixed print:inset-0 print:items-center print:justify-center print:pointer-events-none print:z-0"
+      >
+        <div className="flex flex-col items-center justify-center opacity-[0.08] -rotate-12 select-none">
+          <img
+            src={tjrLogoUrl}
+            alt=""
+            className="w-[340px] h-[340px] object-contain"
+          />
+          <p className="font-display text-2xl tracking-[0.28em] uppercase font-semibold text-black mt-3">
+            The Juris Review
+          </p>
+        </div>
+      </div>
+
+      {/* Reader Utility Bar — sticky below TopBar with embedded progress bar and zero-overlap spacing */}
+      <div
+        className={`sticky ${
+          focusMode ? "top-0" : "top-14 sm:top-16"
+        } z-20 bg-black/95 backdrop-blur-md border-b border-neutral-800 print:hidden`}
+      >
+        <div className="max-w-[1400px] mx-auto px-3 sm:px-6 h-13 sm:h-14 flex items-center justify-between gap-2 sm:gap-4">
+          {/* Left cluster: Back Button + Active Title */}
+          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
+            <button
+              type="button"
+              onClick={onBack}
+              className="min-h-[38px] inline-flex items-center gap-1.5 px-3 rounded-full border border-neutral-700 text-xs font-medium text-white hover:bg-neutral-900 whitespace-nowrap shrink-0 cursor-pointer active:scale-[0.97] transition-all"
+            >
+              <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
+              <span>Back</span>
+            </button>
+
+            <div className="hidden sm:flex items-center gap-2.5 min-w-0">
+              <img
+                src={tjrLogoUrl}
+                alt="The Juris Review"
+                className="w-7 h-7 rounded-full object-cover border border-neutral-800 shrink-0"
+              />
+              <div className="min-w-0">
+                <p className="text-xs font-semibold text-white truncate">
+                  {article.title}
+                </p>
+                <p className="text-[11px] font-mono text-neutral-400 truncate tabular-nums">
+                  {article.citation} · {scrollPercent}% read
+                </p>
+              </div>
+            </div>
+          </div>
+
+          {/* Right cluster: Balanced Desktop Buttons & Clean Tablet/Mobile Overflow */}
+          <div className="flex items-center gap-1.5 sm:gap-2 relative shrink-0">
+            {onToggleFocusMode && (
+              <button
+                type="button"
+                onClick={onToggleFocusMode}
+                aria-pressed={focusMode}
+                aria-label={focusMode ? "Exit Focus Mode" : "Enter Focus Mode"}
+                title={
+                  focusMode
+                    ? "Exit Focus Mode (Esc or F)"
+                    : "Focus Mode — hide sidebar & top navigation (F)"
+                }
+                className={`${
+                  focusMode ? "inline-flex" : "hidden lg:inline-flex"
+                } min-h-[38px] px-3 rounded-full border text-xs font-medium items-center justify-center gap-1.5 cursor-pointer shrink-0 whitespace-nowrap active:scale-[0.97] transition-all ${
+                  focusMode
+                    ? "bg-white text-black border-white font-semibold"
+                    : "border-neutral-700 text-neutral-200 hover:border-white"
+                }`}
+              >
+                {focusMode ? (
+                  <Minimize2 className="w-3.5 h-3.5 shrink-0" />
+                ) : (
+                  <Maximize2 className="w-3.5 h-3.5 shrink-0" />
+                )}
+                <span>{focusMode ? "Exit Focus" : "Focus Mode"}</span>
+              </button>
+            )}
+
+            {!focusMode && (
+              <>
+                {onOpenSendToDiscussion && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenSendToDiscussion()}
+                    aria-label="Send essay to discussion"
+                    title="Send to Discussion"
+                    className="hidden xl:inline-flex min-h-[38px] px-3.5 rounded-full bg-white text-black hover:bg-neutral-200 text-xs font-semibold items-center justify-center gap-1.5 cursor-pointer shrink-0 whitespace-nowrap active:scale-[0.97] transition-all"
+                  >
+                    <Forward className="w-3.5 h-3.5 shrink-0" />
+                    <span>Send to Discussion</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    const html = buildPrintableEssayHtml(
+                      article,
+                      window.location.origin
+                    );
+                    setPrintPreviewHtml(html);
+                    triggerIframePrint(html);
+                  }}
+                  aria-label="Print essay with The Juris Review watermark"
+                  title="Print essay with The Juris Review watermark"
+                  className="hidden xl:inline-flex min-w-[38px] min-h-[38px] px-3 rounded-full border border-neutral-800 text-xs font-medium text-neutral-200 hover:border-white items-center justify-center gap-1.5 cursor-pointer shrink-0 whitespace-nowrap active:scale-[0.97] transition-all"
+                >
+                  <Printer className="w-3.5 h-3.5 shrink-0" />
+                  <span>Print</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={onToggleEndorse}
+                  aria-pressed={isEndorsed}
+                  aria-label={isEndorsed ? "Remove endorsement" : "Endorse essay"}
+                  title={isEndorsed ? "Endorsed" : "Endorse"}
+                  className={`hidden xl:inline-flex min-w-[38px] min-h-[38px] px-3 rounded-full border text-xs font-medium items-center justify-center gap-1.5 cursor-pointer shrink-0 whitespace-nowrap active:scale-[0.97] transition-all ${
+                    isEndorsed
+                      ? "bg-white text-black border-white"
+                      : "border-neutral-800 text-neutral-200 hover:border-white"
+                  }`}
+                >
+                  <ThumbsUp className="w-3.5 h-3.5 shrink-0" />
+                  <span>{isEndorsed ? "Endorsed" : "Endorse"}</span>
+                </button>
+              </>
+            )}
+
+            <button
+              type="button"
+              onClick={onToggleBookmark}
+              aria-label={isBookmarked ? "Remove bookmark" : "Bookmark reading"}
+              title={isBookmarked ? "Saved" : "Save"}
+              className={`min-w-[38px] min-h-[38px] xl:px-3 rounded-full border text-xs font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0 whitespace-nowrap active:scale-[0.97] transition-all ${
+                isBookmarked
+                  ? "bg-white text-black border-white"
+                  : "border-neutral-800 text-neutral-200 hover:border-white"
+              }`}
+            >
+              <Bookmark className="w-3.5 h-3.5 shrink-0" />
+              <span className="hidden xl:inline">
+                {isBookmarked ? "Saved" : "Save"}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShowPrefs((prev) => !prev)}
+              aria-expanded={showPrefs}
+              aria-label="Adjust reader text size"
+              title="Text Size"
+              className="hidden lg:inline-flex min-w-[38px] min-h-[38px] xl:px-3 rounded-full border border-neutral-800 text-xs font-medium text-neutral-200 hover:border-white items-center justify-center gap-1.5 cursor-pointer shrink-0 whitespace-nowrap active:scale-[0.97] transition-all"
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
+              <span className="hidden xl:inline">Text Size</span>
+            </button>
+
+            {!focusMode && (
+              <button
+                type="button"
+                onClick={() => setMobileCompanionOpen(true)}
+                aria-label="Open Study Aid"
+                title="Open Study Aid"
+                className="lg:hidden min-h-[38px] px-3 rounded-full text-xs font-semibold bg-white text-black inline-flex items-center gap-1.5 cursor-pointer shrink-0 whitespace-nowrap active:scale-[0.97] transition-all"
+              >
+                <BookOpenText className="w-3.5 h-3.5 shrink-0" />
+                <span>Study Aid</span>
+              </button>
+            )}
+
+            {/* Overflow tools button prevents bar crowding below xl (1280px) */}
+            {!focusMode && (
+              <button
+                type="button"
+                onClick={() => {
+                  setShowPrefs(false);
+                  setShowMobileTools((prev) => !prev);
+                }}
+                aria-expanded={showMobileTools}
+                aria-label="More reader tools"
+                title="Send to Discussion, Focus, Print, Endorse & Text Size"
+                className="xl:hidden min-w-[38px] min-h-[38px] rounded-full border border-neutral-800 text-neutral-200 hover:border-white inline-flex items-center justify-center cursor-pointer shrink-0 active:scale-[0.97] transition-all"
+              >
+                <MoreHorizontal className="w-4 h-4" />
+              </button>
+            )}
+
+            {/* Mobile/Tablet Tools Overflow Popover */}
+            {showMobileTools && (
+              <div className="xl:hidden absolute right-0 top-12 w-60 bg-neutral-950 border border-neutral-700 rounded-xl shadow-2xl p-3 z-40 space-y-2.5">
+                <div className="flex items-center justify-between pb-1.5 border-b border-neutral-800">
+                  <span className="text-[11px] font-mono uppercase tracking-wider text-neutral-400">
+                    Reader Tools
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setShowMobileTools(false)}
+                    aria-label="Close reader tools"
+                    className="p-1 text-neutral-400 hover:text-white cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
+                {onOpenSendToDiscussion && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowMobileTools(false);
+                      onOpenSendToDiscussion();
+                    }}
+                    className="w-full px-3 py-2 rounded-lg bg-white text-black text-xs font-semibold hover:bg-neutral-200 flex items-center gap-2 cursor-pointer"
+                  >
+                    <Forward className="w-3.5 h-3.5" />
+                    <span>Send to Discussion</span>
+                  </button>
+                )}
+
+                {onToggleQueue && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowMobileTools(false);
+                      onToggleQueue();
+                    }}
+                    className="w-full px-3 py-2 rounded-lg border border-neutral-800 text-xs font-medium text-white hover:border-neutral-600 flex items-center justify-between cursor-pointer"
+                  >
+                    <span className="inline-flex items-center gap-2">
+                      <ListPlus className="w-3.5 h-3.5" />
+                      {isQueued ? "In Reading Queue" : "Save to Queue"}
+                    </span>
+                    {isQueued && <Check className="w-3.5 h-3.5" />}
+                  </button>
+                )}
+
+                {onToggleReadComplete && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowMobileTools(false);
+                      onToggleReadComplete();
+                    }}
+                    className="w-full px-3 py-2 rounded-lg border border-neutral-800 text-xs font-medium text-white hover:border-neutral-600 flex items-center justify-between cursor-pointer"
+                  >
+                    <span className="inline-flex items-center gap-2">
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      {isMarkedRead ? "Marked as Read" : "Mark as Read"}
+                    </span>
+                    {isMarkedRead && <Check className="w-3.5 h-3.5" />}
+                  </button>
+                )}
+
+                {onToggleFocusMode && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowMobileTools(false);
+                      onToggleFocusMode();
+                    }}
+                    className="w-full px-3 py-2 rounded-lg border border-neutral-800 text-xs font-medium text-white hover:border-neutral-600 flex items-center justify-between cursor-pointer"
+                  >
+                    <span className="inline-flex items-center gap-2">
+                      <Maximize2 className="w-3.5 h-3.5" />
+                      Focus Mode
+                    </span>
+                    <span className="text-[10px] font-mono text-neutral-400">
+                      {focusMode ? "ON" : "OFF"}
+                    </span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowMobileTools(false);
+                    onToggleEndorse();
+                  }}
+                  className="w-full px-3 py-2 rounded-lg border border-neutral-800 text-xs font-medium text-white hover:border-neutral-600 flex items-center justify-between cursor-pointer"
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <ThumbsUp className="w-3.5 h-3.5" />
+                    {isEndorsed ? "Endorsed" : "Endorse Essay"}
+                  </span>
+                  {isEndorsed && <Check className="w-3.5 h-3.5" />}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowMobileTools(false);
+                    const html = buildPrintableEssayHtml(
+                      article,
+                      window.location.origin
+                    );
+                    setPrintPreviewHtml(html);
+                    triggerIframePrint(html);
+                  }}
+                  className="w-full px-3 py-2 rounded-lg border border-neutral-800 text-xs font-medium text-white hover:border-neutral-600 flex items-center gap-2 cursor-pointer"
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  <span>Print Essay</span>
+                </button>
+
+                <div className="pt-1 border-t border-neutral-800">
+                  <span className="block text-[10px] font-mono uppercase tracking-wider text-neutral-400 mb-1.5">
+                    Text Size
+                  </span>
+                  <div className="grid grid-cols-3 gap-1 p-1 bg-black rounded-lg border border-neutral-800">
+                    {(
+                      [
+                        { id: "sm", label: "S" },
+                        { id: "md", label: "M" },
+                        { id: "lg", label: "L" },
+                      ] as Array<{ id: ReaderFontSize; label: string }>
+                    ).map((s) => (
+                      <button
+                        key={s.id}
+                        type="button"
+                        onClick={() =>
+                          onUpdatePreferences({ ...preferences, fontSize: s.id })
+                        }
+                        className={`py-1.5 text-xs font-semibold rounded-md cursor-pointer ${
+                          preferences.fontSize === s.id
+                            ? "bg-white text-black"
+                            : "text-neutral-400 hover:text-white"
+                        }`}
+                      >
+                        {s.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Desktop Text Size Popover */}
+            {showPrefs && (
+              <div className="absolute right-0 top-12 w-56 bg-neutral-950 border border-neutral-700 rounded-xl shadow-2xl p-4 z-40 space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold text-white">
+                    Reader Typography
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setShowPrefs(false)}
+                    aria-label="Close typography settings"
+                    className="text-neutral-400 hover:text-white cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
+                <div>
+                  <span className="block text-[11px] font-mono uppercase tracking-wider text-neutral-400 mb-1.5">
+                    Text Size
+                  </span>
+                  <div className="grid grid-cols-3 gap-1 p-1 bg-black border border-neutral-800 rounded-md">
+                    {(
+                      [
+                        { id: "sm", label: "Small" },
+                        { id: "md", label: "Medium" },
+                        { id: "lg", label: "Large" },
+                      ] as Array<{ id: ReaderFontSize; label: string }>
+                    ).map((s) => (
+                      <button
+                        key={s.id}
+                        type="button"
+                        onClick={() =>
+                          onUpdatePreferences({ ...preferences, fontSize: s.id })
+                        }
+                        className={`py-1 text-xs font-medium rounded-sm cursor-pointer ${
+                          preferences.fontSize === s.id
+                            ? "bg-white text-black"
+                            : "text-neutral-400 hover:text-white"
+                        }`}
+                      >
+                        {s.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Scroll Depth Progress attached cleanly to bottom border of sticky Reader Bar */}
+        <div
+          aria-hidden="true"
+          className="h-0.5 w-full bg-neutral-900 overflow-hidden"
+        >
+          <div
+            className="h-full bg-white origin-left transition-transform duration-150"
+            style={{ transform: `scaleX(${scrollPercent / 100})` }}
+          />
+        </div>
+      </div>
+
+      {/* Floating Text Selection Toolbar (screen only) */}
+      {selectionBox && (
+        <div
+          style={{
+            top: selectionBox.top,
+            left: Math.min(
+              selectionBox.left,
+              typeof window !== "undefined" ? Math.max(12, window.innerWidth - 336) : 200
+            ),
+          }}
+          className="fixed z-50 flex flex-wrap items-center gap-1 p-1 max-w-[calc(100vw-1.5rem)] bg-white text-black rounded-lg shadow-xl border border-neutral-200 print:hidden"
+        >
+          <button
+            type="button"
+            onClick={() => void requestExplanation(selectionBox.text)}
+            className="px-2.5 py-1.5 text-xs font-medium hover:bg-neutral-200 rounded-sm inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+          >
+            <MessageSquareText className="w-3.5 h-3.5" />
+            <span>Explain</span>
+          </button>
+          {onSaveFlashcard && (
+            <button
+              type="button"
+              onClick={() => handleOpenFlashcardFromSelection(selectionBox.text)}
+              className="px-2.5 py-1.5 text-xs font-medium hover:bg-neutral-200 rounded-sm inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+            >
+              <Layers className="w-3.5 h-3.5" />
+              <span>Flashcard</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => handleSaveSelectionNote(selectionBox.text)}
+            className="px-2.5 py-1.5 text-xs font-medium hover:bg-neutral-200 rounded-sm inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+          >
+            <NotebookPen className="w-3.5 h-3.5" />
+            <span>Save Note</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              const text = selectionBox.text;
+              setSelectionBox(null);
+              setQuoteImageText(text);
+            }}
+            className="px-2.5 py-1.5 text-xs font-medium hover:bg-neutral-200 rounded-sm inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+          >
+            <Quote className="w-3.5 h-3.5" />
+            <span>Quote Image</span>
+          </button>
+          {onOpenSendToDiscussion && (
+            <button
+              type="button"
+              onClick={() => {
+                const text = selectionBox.text;
+                setSelectionBox(null);
+                onOpenSendToDiscussion({ quotedText: text });
+              }}
+              className="px-2.5 py-1.5 text-xs font-semibold bg-black text-white hover:bg-neutral-800 rounded-sm inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+            >
+              <Forward className="w-3.5 h-3.5" />
+              <span>Quote in Chat</span>
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Quick Flashcard Saved Toast */}
+      {flashcardToast && (
+        <div
+          role="status"
+          className="fixed bottom-20 right-4 z-50 px-4 py-2.5 rounded-full bg-white text-black text-xs font-semibold shadow-xl flex items-center gap-2 print:hidden"
+        >
+          <Check className="w-4 h-4" />
+          <span>{flashcardToast}</span>
+        </div>
+      )}
+
+      {/* Main 65 / 35 Asymmetric Reading Canvas (expands centered when Focus Mode is active) */}
+      <div className="max-w-[1400px] mx-auto px-4 sm:px-8 py-8 print:py-0 print:px-0 relative z-10">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 items-start print:block">
+          {/* Reading Column */}
+          <article
+            ref={proseContainerRef}
+            className={`${focusMode ? "lg:col-span-12" : "lg:col-span-8"} print:w-full transition-all duration-200`}
+          >
+            <div className={`${focusMode ? "max-w-[72ch]" : "max-w-[68ch]"} mx-auto print:max-w-none`}>
+              {/* Print-only Header Banner */}
+              <div className="hidden print:flex items-center justify-between border-b border-black pb-3 mb-6">
+                <div className="flex items-center gap-2.5">
+                  <img
+                    src={tjrLogoUrl}
+                    alt="The Juris Review"
+                    className="w-8 h-8 object-cover border border-neutral-300"
+                  />
+                  <div>
+                    <p className="font-display text-sm font-semibold text-black">
+                      The Juris Review · Legal Writing &amp; Review
+                    </p>
+                    <p className="text-[10px] font-mono text-neutral-600">
+                      Where the conversation becomes literature
+                    </p>
+                  </div>
+                </div>
+                <span className="text-[10px] font-mono text-neutral-600">
+                  {article.citation}
+                </span>
+              </div>
+
+              {/* Editorial Composition Header */}
+              <header className="pb-8 border-b border-neutral-200 dark:border-neutral-800 print:border-neutral-300">
+                <div className="flex flex-wrap items-center gap-2 text-xs font-mono uppercase tracking-widest text-neutral-500 dark:text-neutral-400 print:text-neutral-700">
+                  <span>{article.volume}</span>
+                  {article.column && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span className="text-black dark:text-white print:text-black font-semibold">
+                        {article.column}
+                      </span>
+                    </>
+                  )}
+                  <span aria-hidden="true">·</span>
+                  <span>{article.subject}</span>
+                  <span aria-hidden="true">·</span>
+                  <span className="tabular-nums">{article.readTimeMinutes} min read</span>
+                </div>
+
+                <h1 className="font-display text-3xl sm:text-4xl lg:text-[2.75rem] font-semibold leading-[1.14] tracking-tight text-black dark:text-white print:text-black mt-4 text-balance">
+                  {article.title}
+                </h1>
+
+                <p className="font-prose text-lg sm:text-xl text-neutral-600 dark:text-neutral-400 print:text-neutral-800 mt-3 leading-relaxed">
+                  {article.subtitle}
+                </p>
+
+                <div className="mt-6 flex flex-wrap items-center justify-between gap-3 text-xs text-neutral-600 dark:text-neutral-400 print:text-neutral-800">
+                  <div>
+                    {onOpenAuthorProfile ? (
+                      <button
+                        type="button"
+                        onClick={() => onOpenAuthorProfile(article.author)}
+                        className="font-semibold text-black dark:text-white print:text-black underline-offset-4 hover:underline cursor-pointer"
+                      >
+                        {article.author}
+                      </button>
+                    ) : (
+                      <span className="font-semibold text-black dark:text-white print:text-black">
+                        {article.author}
+                      </span>
+                    )}
+                    <span className="mx-1.5" aria-hidden="true">
+                      ·
+                    </span>
+                    <span>{article.affiliation}</span>
+                  </div>
+                  <div className="flex items-center gap-3">
+                    <span className="font-mono tabular-nums">{article.publishedDate}</span>
+                    {article.sourceUrl && (
+                      <a
+                        href={article.sourceUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 font-medium text-black dark:text-white underline hover:opacity-75 print:hidden"
+                      >
+                        <span>Read on {article.sourcePlatform ?? "Substack"}</span>
+                        <ExternalLink className="w-3 h-3" />
+                      </a>
+                    )}
+                  </div>
+                </div>
+
+                {/* Inline Editorial Action Strip */}
+                <div className="mt-5 pt-4 border-t border-neutral-800 flex flex-wrap items-center gap-2.5 print:hidden">
+                  {onOpenSendToDiscussion && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenSendToDiscussion()}
+                      className="min-h-[40px] px-4 py-2 rounded-full bg-white text-black text-xs font-semibold hover:bg-neutral-200 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors"
+                    >
+                      <Forward className="w-3.5 h-3.5 shrink-0" />
+                      <span>Send to Discussion</span>
+                    </button>
+                  )}
+                  {onToggleQueue && (
+                    <button
+                      type="button"
+                      onClick={onToggleQueue}
+                      aria-pressed={isQueued}
+                      className={`min-h-[40px] px-3.5 py-2 rounded-full border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
+                        isQueued
+                          ? "bg-white text-black border-white font-semibold"
+                          : "border-neutral-800 text-neutral-300 hover:border-white hover:text-white"
+                      }`}
+                    >
+                      <ListPlus className="w-3.5 h-3.5 shrink-0" />
+                      <span>{isQueued ? "In Queue" : "Save to Queue"}</span>
+                    </button>
+                  )}
+                  {onToggleReadComplete && (
+                    <button
+                      type="button"
+                      onClick={onToggleReadComplete}
+                      aria-pressed={isMarkedRead}
+                      className={`min-h-[40px] px-3.5 py-2 rounded-full border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
+                        isMarkedRead
+                          ? "bg-white text-black border-white font-semibold"
+                          : "border-neutral-800 text-neutral-300 hover:border-white hover:text-white"
+                      }`}
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                      <span>{isMarkedRead ? "Completed" : "Mark as Read"}</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyEssayLink()}
+                    className="min-h-[40px] px-3.5 py-2 rounded-full border border-neutral-800 text-xs font-medium text-neutral-300 hover:border-white hover:text-white inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors"
+                  >
+                    {linkCopied ? (
+                      <>
+                        <Check className="w-3.5 h-3.5 text-white shrink-0" />
+                        <span>Link Copied</span>
+                      </>
+                    ) : (
+                      <>
+                        <Link2 className="w-3.5 h-3.5 shrink-0" />
+                        <span>Copy Link</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+
+                {seriesEssays.length > 1 && onOpenArticle && (
+                  <div
+                    data-testid="essay-series-bar"
+                    className="mt-5 p-3.5 rounded-xl border border-neutral-800 bg-neutral-950/90 flex flex-wrap items-center justify-between gap-3 print:hidden"
+                  >
+                    <div className="min-w-0">
+                      <p className="text-[10px] font-mono uppercase tracking-wider text-neutral-400">
+                        Essay Series · Part {currentSeriesIndex + 1} of {seriesEssays.length}
+                      </p>
+                      <p className="text-xs font-semibold text-white truncate">
+                        {seriesName}
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {seriesEssays.map((item, idx) => {
+                        const isCurr = item.id === article.id;
+                        return (
+                          <button
+                            key={item.id}
+                            type="button"
+                            onClick={() => {
+                              if (!isCurr) onOpenArticle(item.id);
+                            }}
+                            title={item.title}
+                            className={`px-2.5 py-1 rounded-full text-[11px] font-mono border transition-colors ${
+                              isCurr
+                                ? "bg-white text-black border-white font-semibold cursor-default"
+                                : "border-neutral-800 text-neutral-300 hover:border-white hover:text-white cursor-pointer"
+                            }`}
+                          >
+                            Part {idx + 1}
+                          </button>
+                        );
+                      })}
+                      {nextSeriesEssay && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenArticle(nextSeriesEssay.id)}
+                          className="px-3 py-1 rounded-full bg-white text-black text-[11px] font-semibold hover:bg-neutral-200 cursor-pointer"
+                        >
+                          Next Essay →
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </header>
+
+              {activeHighlightedQuote && (
+                <div className="my-5 p-3.5 rounded-xl border border-white/30 bg-neutral-900/90 flex items-start justify-between gap-3 print:hidden">
+                  <div className="min-w-0">
+                    <p className="text-[10px] font-mono uppercase tracking-wider text-neutral-400">
+                      Quoted Passage from Discussion
+                    </p>
+                    <p className="text-xs italic text-white mt-1 leading-relaxed">
+                      “{activeHighlightedQuote}”
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setActiveHighlightedQuote(null)}
+                    aria-label="Dismiss highlighted quote"
+                    className="p-1 text-neutral-400 hover:text-white cursor-pointer shrink-0"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
+
+              {/* Full-Color Lead Image (no grayscale) */}
+              {article.image && (
+                <figure className="my-8 print:break-inside-avoid">
+                  <div className="aspect-[16/10] overflow-hidden rounded-lg border border-neutral-200 dark:border-neutral-800 bg-neutral-100 dark:bg-neutral-900">
+                    <EditorialImage
+                      src={article.image}
+                      alt={article.imageCaption ?? article.title}
+                      title={article.title}
+                      className="w-full h-full object-cover"
+                    />
+                  </div>
+                  {article.imageCaption && (
+                    <figcaption className="font-prose text-xs italic text-neutral-500 dark:text-neutral-400 print:text-neutral-700 mt-2.5">
+                      {article.imageCaption}
+                    </figcaption>
+                  )}
+                </figure>
+              )}
+
+              {/* Attached Essay Video (when published with a video) */}
+              {article.video && (
+                <>
+                  <figure className="my-8 print:hidden">
+                    <div className="overflow-hidden rounded-lg border border-neutral-200 dark:border-neutral-800 bg-black">
+                      <video
+                        src={article.video}
+                        controls
+                        playsInline
+                        preload="metadata"
+                        className="w-full max-h-[460px] object-contain"
+                      />
+                    </div>
+                    {article.videoCaption && (
+                      <figcaption className="font-prose text-xs italic text-neutral-500 dark:text-neutral-400 mt-2.5">
+                        {article.videoCaption}
+                      </figcaption>
+                    )}
+                  </figure>
+                  <p className="hidden print:block text-xs font-mono text-neutral-600 my-4">
+                    [Companion video available on The Juris Review digital edition]
+                  </p>
+                </>
+              )}
+
+              {/* Additional Uploaded Gallery Pictures */}
+              {article.mediaImages && article.mediaImages.length > 0 && (
+                <div className="my-8 grid grid-cols-1 sm:grid-cols-2 gap-4 print:break-inside-avoid">
+                  {article.mediaImages.map((item, idx) => (
+                    <figure
+                      key={`${item.url}-${idx}`}
+                      className="rounded-lg border border-neutral-200 dark:border-neutral-800 overflow-hidden bg-neutral-100 dark:bg-neutral-900"
+                    >
+                      <EditorialImage
+                        src={item.url}
+                        alt={item.caption ?? `${article.title} figure ${idx + 1}`}
+                        title={article.title}
+                        className="w-full h-56 object-cover"
+                      />
+                      {item.caption && (
+                        <figcaption className="p-2.5 text-xs font-prose italic text-neutral-600 dark:text-neutral-400 bg-white dark:bg-black">
+                          {item.caption}
+                        </figcaption>
+                      )}
+                    </figure>
+                  ))}
+                </div>
+              )}
+
+              {/* Additional Attached Videos */}
+              {article.mediaVideos && article.mediaVideos.length > 0 && (
+                <div className="my-8 space-y-4 print:hidden">
+                  {article.mediaVideos.map((vid, idx) => (
+                    <figure
+                      key={`${vid.url}-${idx}`}
+                      className="rounded-lg border border-neutral-200 dark:border-neutral-800 overflow-hidden bg-black"
+                    >
+                      <video
+                        src={vid.url}
+                        controls
+                        playsInline
+                        preload="metadata"
+                        className="w-full max-h-[380px] object-contain"
+                      />
+                      {vid.caption && (
+                        <figcaption className="p-2.5 text-xs font-prose italic text-neutral-600 dark:text-neutral-400 bg-white dark:bg-black">
+                          {vid.caption}
+                        </figcaption>
+                      )}
+                    </figure>
+                  ))}
+                </div>
+              )}
+
+              {/* Listen to Essay Audio Narration Bar */}
+              <ListenEssayBar article={article} />
+
+              {/* Syllabus Focus Box */}
+              <div className="my-8 p-5 rounded-md border border-neutral-200 dark:border-neutral-800 print:border-neutral-400 bg-neutral-50 dark:bg-neutral-950 print:bg-transparent print:break-inside-avoid">
+                <p className="text-[11px] font-mono uppercase tracking-wider text-black dark:text-white print:text-black font-semibold mb-1.5">
+                  Key Reader Takeaway
+                </p>
+                <p className="text-sm text-neutral-800 dark:text-neutral-200 print:text-black leading-relaxed">
+                  {article.syllabusTakeaway}
+                </p>
+              </div>
+
+              {/* Interactive Section Outline / Jump Bar (screen only) */}
+              {(article.sections.length > 1 || article.footnotes.length > 0) && (
+                <nav
+                  aria-label="Essay section outline"
+                  className="my-6 pb-4 border-b border-neutral-200 dark:border-neutral-800 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs print:hidden"
+                >
+                  <span className="font-mono uppercase tracking-wider text-neutral-400 dark:text-neutral-500">
+                    Sections
+                  </span>
+                  {article.sections.map((section) => (
+                    <button
+                      key={section.id}
+                      type="button"
+                      onClick={() => {
+                        document.getElementById(section.id)?.scrollIntoView({
+                          behavior: "smooth",
+                          block: "start",
+                        });
+                      }}
+                      className="text-neutral-700 dark:text-neutral-300 hover:text-black dark:hover:text-white hover:underline cursor-pointer text-left"
+                    >
+                      {section.heading}
+                    </button>
+                  ))}
+                  {article.footnotes.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        document.getElementById("article-footnotes")?.scrollIntoView({
+                          behavior: "smooth",
+                          block: "start",
+                        });
+                      }}
+                      className="text-neutral-500 dark:text-neutral-400 hover:text-black dark:hover:text-white hover:underline cursor-pointer font-mono"
+                    >
+                      Footnotes ({article.footnotes.length})
+                    </button>
+                  )}
+                </nav>
+              )}
+
+              {/* Essay Sections */}
+              <div className="space-y-10 mt-8">
+                {article.sections.map((section, sIdx) => (
+                  <section key={section.id} id={section.id} className="space-y-5 scroll-mt-24">
+                    <h2 className="font-display text-2xl font-semibold text-black dark:text-white print:text-black pt-2">
+                      {section.heading}
+                    </h2>
+
+                    {section.paragraphs.map((paragraph, pIdx) => {
+                      const isOpening = sIdx === 0 && pIdx === 0;
+                      const pKey = `${section.id}-${pIdx}`;
+                      const isSelectedParagraph = activeParagraphKey === pKey;
+                      const matchesDeepQuote = Boolean(
+                        activeHighlightedQuote &&
+                          paragraph
+                            .toLowerCase()
+                            .includes(
+                              activeHighlightedQuote.trim().toLowerCase().slice(0, 48)
+                            )
+                      );
+                      return (
+                        <div
+                          key={pIdx}
+                          onClick={() =>
+                            setActiveParagraphKey((prev) =>
+                              prev === pKey ? null : pKey
+                            )
+                          }
+                          className={`group relative rounded-lg px-2 -mx-2 py-1 transition-colors cursor-pointer ${
+                            matchesDeepQuote
+                              ? "bg-neutral-900 ring-1 ring-white/50"
+                              : isSelectedParagraph
+                                ? "bg-neutral-950/90 ring-1 ring-neutral-800"
+                                : "hover:bg-neutral-950/40"
+                          }`}
+                        >
+                          <p
+                            className={`font-prose text-neutral-100 print:text-black ${proseSizeClass} ${
+                              isOpening
+                                ? "first-letter:text-5xl first-letter:font-display first-letter:font-semibold first-letter:float-left first-letter:mr-3 first-letter:mt-1 first-letter:leading-none first-letter:text-white print:first-letter:text-black"
+                                : ""
+                            }`}
+                          >
+                            {renderParagraphWithFootnotes(paragraph)}
+                          </p>
+                          {!focusMode && (
+                            <div
+                              className={`mt-2.5 flex flex-wrap items-center gap-2 transition-opacity print:hidden ${
+                                isSelectedParagraph
+                                  ? "opacity-100"
+                                  : "opacity-0 group-hover:opacity-100 focus-within:opacity-100"
+                              }`}
+                            >
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  void requestExplanation(
+                                    paragraph,
+                                    section.paragraphs.join("\n\n")
+                                  );
+                                }}
+                                className="min-h-[36px] px-3 py-1.5 rounded-full bg-white text-black text-[11px] font-semibold hover:opacity-85 cursor-pointer whitespace-nowrap shrink-0"
+                              >
+                                Explain paragraph
+                              </button>
+                              {onOpenSendToDiscussion && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    onOpenSendToDiscussion({ quotedText: paragraph });
+                                  }}
+                                  className="min-h-[36px] px-3 py-1.5 rounded-full border border-neutral-700 text-[11px] font-medium text-white hover:border-white inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+                                >
+                                  <Forward className="w-3 h-3 shrink-0" />
+                                  <span>Discuss quote</span>
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleSaveSelectionNote(paragraph);
+                                }}
+                                className="min-h-[36px] px-3 py-1.5 rounded-full border border-neutral-700 text-[11px] font-medium text-neutral-300 hover:border-white hover:text-white cursor-pointer whitespace-nowrap shrink-0"
+                              >
+                                Save to notes
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+
+                    {section.pullQuote && (
+                      <blockquote className="my-8 py-6 border-y border-neutral-200 dark:border-neutral-800 print:border-neutral-400 text-center print:break-inside-avoid">
+                        <p className="font-display text-xl sm:text-2xl italic text-black dark:text-white print:text-black leading-snug max-w-[44ch] mx-auto">
+                          “{section.pullQuote}”
+                        </p>
+                      </blockquote>
+                    )}
+                  </section>
+                ))}
+              </div>
+
+              {/* Footnotes & Authorities */}
+              {article.footnotes.length > 0 && (
+                <footer
+                  id="article-footnotes"
+                  className="mt-14 pt-8 border-t border-neutral-200 dark:border-neutral-800 print:border-neutral-400 scroll-mt-24"
+                >
+                  <h3 className="font-display text-lg font-semibold text-black dark:text-white print:text-black mb-4">
+                    Footnotes &amp; Cited Authorities
+                  </h3>
+                  <ol className="space-y-3">
+                    {article.footnotes.map((fn) => (
+                      <li
+                        key={fn.id}
+                        id={`footnote-${fn.id}`}
+                        className={`text-xs leading-relaxed p-2.5 rounded-sm transition-colors ${
+                          highlightedFootnote === fn.id
+                            ? "bg-neutral-100 dark:bg-neutral-900 border border-black dark:border-white"
+                            : ""
+                        }`}
+                      >
+                        <span className="font-mono font-semibold text-black dark:text-white print:text-black mr-2 tabular-nums">
+                          [{fn.id}]
+                        </span>
+                        <span className="font-medium text-black dark:text-white print:text-black">
+                          {fn.citation}.
+                        </span>{" "}
+                        <span className="text-neutral-600 dark:text-neutral-400 print:text-neutral-800">
+                          {fn.note}
+                        </span>
+                      </li>
+                    ))}
+                  </ol>
+                </footer>
+              )}
+
+              {nextSeriesEssay && onOpenArticle && (
+                <section
+                  aria-label="Next essay in series"
+                  className="mt-8 p-4 rounded-2xl border border-neutral-800 bg-neutral-950 flex flex-wrap items-center justify-between gap-3 print:hidden"
+                >
+                  <div className="min-w-0 flex-1">
+                    <p className="text-[10px] font-mono uppercase tracking-wider text-neutral-400">
+                      Continue {seriesName} · Part {currentSeriesIndex + 2} of{" "}
+                      {seriesEssays.length}
+                    </p>
+                    <p className="font-display text-base font-semibold text-white mt-0.5 truncate">
+                      {nextSeriesEssay.title}
+                    </p>
+                    <p className="text-xs text-neutral-400 truncate mt-0.5">
+                      {nextSeriesEssay.author} · {nextSeriesEssay.readTimeMinutes} min read
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onOpenArticle(nextSeriesEssay.id)}
+                    className="min-h-[38px] px-4 py-1.5 rounded-full bg-white text-black text-xs font-semibold hover:bg-neutral-200 cursor-pointer shrink-0"
+                  >
+                    Next Essay →
+                  </button>
+                </section>
+              )}
+
+              {citationPeek && (
+                <div
+                  role="dialog"
+                  aria-label="Inline citation peek"
+                  onClick={(e) => e.stopPropagation()}
+                  className="fixed bottom-4 left-4 right-4 sm:left-auto sm:right-6 sm:w-[400px] z-40 rounded-2xl border border-neutral-700 bg-neutral-950/95 backdrop-blur-md text-white p-4 shadow-2xl space-y-2.5 print:hidden"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <span className="inline-block px-2 py-0.5 rounded-md border border-neutral-700 bg-neutral-900 text-[10px] font-mono uppercase tracking-wider text-neutral-300">
+                        {citationPeek.type === "statute"
+                          ? "Statutory Provision"
+                          : citationPeek.type === "case"
+                            ? "Case Authority"
+                            : "Footnote Citation"}
+                      </span>
+                      <p className="text-sm font-semibold text-white mt-1.5 leading-snug">
+                        {citationPeek.title}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setCitationPeek(null)}
+                      aria-label="Close citation peek"
+                      className="w-7 h-7 rounded-full hover:bg-neutral-900 flex items-center justify-center text-neutral-400 hover:text-white cursor-pointer shrink-0"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                  <p className="text-xs text-neutral-300 leading-relaxed">
+                    {citationPeek.detail}
+                  </p>
+                  {citationPeek.fnId && (
+                    <div className="pt-1 flex justify-end">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const fn = citationPeek.fnId!;
+                          setCitationPeek(null);
+                          jumpToFootnote(fn);
+                        }}
+                        className="text-[11px] font-semibold text-white hover:underline cursor-pointer"
+                      >
+                        Jump to Footnote [{citationPeek.fnId}] ↓
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Editorial Reactions & "Like to Discuss" Bar */}
+              <section
+                aria-label="Editorial reactions and sharing"
+                className="mt-10 p-5 rounded-2xl border border-neutral-800 bg-neutral-950 space-y-4 print:hidden"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <p className="text-[11px] font-mono uppercase tracking-wider text-neutral-400">
+                      Reader Reactions
+                    </p>
+                    <p className="text-xs text-neutral-300 mt-0.5">
+                      React to this essay or send it straight to a study chamber.
+                    </p>
+                  </div>
+
+                  {onOpenSendToDiscussion && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenSendToDiscussion()}
+                      className="min-h-[38px] px-4 py-1.5 rounded-full bg-white text-black text-xs font-semibold hover:bg-neutral-200 inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+                    >
+                      <Forward className="w-3.5 h-3.5" />
+                      <span>Send to Discussion</span>
+                    </button>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  {(
+                    [
+                      {
+                        id: "applaud",
+                        label: "Applaud",
+                        count: reactions.applaud,
+                        icon: <ThumbsUp className="w-3.5 h-3.5" />,
+                      },
+                      {
+                        id: "insightful",
+                        label: "Insightful",
+                        count: reactions.insightful,
+                        icon: <Lightbulb className="w-3.5 h-3.5" />,
+                      },
+                      {
+                        id: "debate",
+                        label: "Debate",
+                        count: reactions.debate,
+                        icon: <Flame className="w-3.5 h-3.5" />,
+                      },
+                    ] as const
+                  ).map((item) => {
+                    const active = reactions.myReaction === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        disabled={reactingType !== null}
+                        onClick={() => void handleEditorialReaction(item.id)}
+                        aria-pressed={active}
+                        className={`min-h-[36px] px-3.5 py-1.5 rounded-full border text-xs font-medium inline-flex items-center gap-2 cursor-pointer transition-colors tabular-nums ${
+                          active
+                            ? "bg-white text-black border-white font-semibold"
+                            : "bg-black border-neutral-800 text-neutral-200 hover:border-white"
+                        }`}
+                      >
+                        {item.icon}
+                        <span>{item.label}</span>
+                        <span className={active ? "text-black/70 font-mono" : "text-neutral-400 font-mono"}>
+                          {item.count}
+                        </span>
+                      </button>
+                    );
+                  })}
+
+                  {onToggleQueue && (
+                    <button
+                      type="button"
+                      onClick={onToggleQueue}
+                      aria-pressed={isQueued}
+                      className={`min-h-[36px] px-3.5 py-1.5 rounded-full border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                        isQueued
+                          ? "bg-white text-black border-white font-semibold"
+                          : "bg-black border-neutral-800 text-neutral-300 hover:border-white"
+                      }`}
+                    >
+                      <ListPlus className="w-3.5 h-3.5" />
+                      <span>{isQueued ? "In Queue" : "Queue"}</span>
+                    </button>
+                  )}
+
+                  {onToggleReadComplete && (
+                    <button
+                      type="button"
+                      onClick={onToggleReadComplete}
+                      aria-pressed={isMarkedRead}
+                      className={`min-h-[36px] px-3.5 py-1.5 rounded-full border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                        isMarkedRead
+                          ? "bg-white text-black border-white font-semibold"
+                          : "bg-black border-neutral-800 text-neutral-300 hover:border-white"
+                      }`}
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      <span>{isMarkedRead ? "Read" : "Mark Read"}</span>
+                    </button>
+                  )}
+                </div>
+
+                {likeToDiscussOpen && onOpenSendToDiscussion && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-neutral-900 border border-neutral-700 text-xs">
+                    <span className="text-neutral-200">
+                      Liked this piece? Send it to a Chamber or peer thread to discuss.
+                    </span>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setLikeToDiscussOpen(false);
+                          onOpenSendToDiscussion();
+                        }}
+                        className="px-3 py-1 rounded-full bg-white text-black font-semibold hover:bg-neutral-200 cursor-pointer"
+                      >
+                        Discuss
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setLikeToDiscussOpen(false)}
+                        aria-label="Dismiss prompt"
+                        className="p-1 text-neutral-400 hover:text-white cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </section>
+
+              {/* Clickable Author Card */}
+              <section
+                aria-label="About the Author"
+                className="mt-6 p-5 rounded-2xl border border-neutral-800 bg-neutral-950 flex flex-col sm:flex-row sm:items-center justify-between gap-4 print:hidden"
+              >
+                <div className="flex items-start gap-3.5 min-w-0">
+                  <span className="w-11 h-11 rounded-full bg-neutral-900 border border-neutral-700 text-white flex items-center justify-center shrink-0">
+                    <User className="w-5 h-5" />
+                  </span>
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h3 className="font-display text-base font-semibold text-white">
+                        {authorProfile.name}
+                      </h3>
+                      <span className="px-2 py-0.5 rounded-full border border-neutral-700 text-[10px] font-mono text-neutral-300">
+                        {authorProfile.roleBadge}
+                      </span>
+                    </div>
+                    <p className="text-xs text-neutral-400 mt-1 line-clamp-2 leading-relaxed">
+                      {authorProfile.bio}
+                    </p>
+                  </div>
+                </div>
+                {onOpenAuthorProfile && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenAuthorProfile(article.author)}
+                    className="min-h-[36px] px-4 py-1.5 rounded-full border border-neutral-700 text-xs font-medium text-white hover:border-white cursor-pointer shrink-0 self-start sm:self-center"
+                  >
+                    Author Profile &amp; Essays
+                  </button>
+                )}
+              </section>
+
+              {/* Discussion Prompts Section */}
+              {onOpenSendToDiscussion && discussionPrompts.length > 0 && (
+                <section
+                  aria-label="Discussion prompts"
+                  className="mt-6 p-5 rounded-2xl border border-neutral-800 bg-neutral-950 space-y-3.5 print:hidden"
+                >
+                  <div>
+                    <p className="text-[11px] font-mono uppercase tracking-wider text-neutral-400">
+                      Chamber Debate Prompts
+                    </p>
+                    <h3 className="font-display text-lg font-semibold text-white mt-0.5">
+                      Start a Seminar Thread from This Essay
+                    </h3>
+                  </div>
+
+                  <div className="space-y-2.5">
+                    {discussionPrompts.map((prompt) => (
+                      <div
+                        key={prompt.id}
+                        className="p-3.5 rounded-xl border border-neutral-800 bg-black flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                      >
+                        <div className="min-w-0 space-y-1">
+                          <span className="inline-block text-[10px] font-mono uppercase tracking-wider text-neutral-400">
+                            {prompt.angle}
+                          </span>
+                          <p className="text-xs sm:text-sm text-neutral-100 leading-relaxed">
+                            {prompt.question}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onOpenSendToDiscussion({
+                              initialComment: prompt.question,
+                              promptAngle: prompt.angle,
+                            })
+                          }
+                          className="min-h-[34px] px-3.5 py-1.5 rounded-full bg-white text-black text-xs font-semibold hover:bg-neutral-200 inline-flex items-center gap-1.5 cursor-pointer shrink-0 self-start sm:self-center"
+                        >
+                          <Forward className="w-3.5 h-3.5" />
+                          <span>Post to Topic</span>
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              )}
+
+              {/* Response & Rejoinder Essays */}
+              <RejoinderSection
+                articleId={article.id}
+                allArticles={allArticles}
+                onOpenArticle={onOpenArticle}
+              />
+
+              {/* Multi-Platform Social Publishing & Distribution */}
+              <div className="mt-10 print:hidden">
+                <SocialSyndicationPanel
+                  article={article}
+                  onMarkPlatformShared={(platformId) =>
+                    onMarkPlatformShared?.(article.id, platformId)
+                  }
+                />
+              </div>
+
+              {/* Print-only Footer Attribution */}
+              <div className="hidden print:block mt-10 pt-4 border-t border-neutral-300 text-[10px] font-mono text-neutral-600">
+                Printed from The Juris Review (TJR) · {article.citation} · Founders: The Learned Conversation &amp; The Juris Review Editorial Collective · Programmer: Temidayo Ayomide Odunayo
+              </div>
+            </div>
+          </article>
+
+          {/* Sticky Desktop Study Companion (hidden in Focus Mode, screen only) */}
+          {!focusMode && (
+            <div className="hidden lg:block lg:col-span-4 sticky top-20 print:hidden">
+              <StudyCompanion
+                article={article}
+                activeTab={companionTab}
+                onChangeTab={setCompanionTab}
+                pendingExplain={pendingExplain}
+                onClearExplain={() => setPendingExplain(null)}
+                notes={notes}
+                onAddNote={onAddNote}
+                onDeleteNote={onDeleteNote}
+                onSaveFlashcard={onSaveFlashcard}
+              />
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Mobile / Tablet Slide-Over Study Companion (screen only, hidden in Focus Mode) */}
+      {mobileCompanionOpen && !focusMode && (
+        <div className="fixed inset-0 z-50 lg:hidden flex justify-end bg-black/70 backdrop-blur-xs print:hidden">
+          <div className="w-full max-w-md bg-white dark:bg-black h-full p-4 flex flex-col border-l border-neutral-200 dark:border-neutral-800">
+            <div className="flex justify-end mb-2">
+              <button
+                type="button"
+                onClick={() => setMobileCompanionOpen(false)}
+                className="px-3 py-1.5 text-xs font-medium text-black dark:text-white border border-neutral-300 dark:border-neutral-700 rounded-md inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+                <span>Close Study Aid</span>
+              </button>
+            </div>
+            <div className="flex-1 min-h-0">
+              <StudyCompanion
+                article={article}
+                activeTab={companionTab}
+                onChangeTab={setCompanionTab}
+                pendingExplain={pendingExplain}
+                onClearExplain={() => setPendingExplain(null)}
+                notes={notes}
+                onAddNote={onAddNote}
+                onDeleteNote={onDeleteNote}
+                onSaveFlashcard={onSaveFlashcard}
+              />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Printable Watermarked Sheet Modal (ensures printing & saving works reliably even in sandboxed iframes) */}
+      {printPreviewHtml && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="print-sheet-title"
+          className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-black/65 backdrop-blur-xs print:hidden"
+        >
+          <div className="w-full max-w-4xl h-[88vh] bg-white dark:bg-black border border-neutral-300 dark:border-neutral-800 rounded-xl shadow-2xl flex flex-col overflow-hidden">
+            <div className="px-4 sm:px-6 py-3.5 border-b border-neutral-200 dark:border-neutral-800 flex flex-wrap items-center justify-between gap-3 shrink-0">
+              <div>
+                <h2
+                  id="print-sheet-title"
+                  className="font-display text-lg font-semibold text-black dark:text-white"
+                >
+                  Watermarked Print Sheet
+                </h2>
+                <p className="text-[11px] text-neutral-500 dark:text-neutral-400">
+                  Includes The Juris Review watermark behind every page.
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => triggerIframePrint(printPreviewHtml)}
+                  className="px-3.5 py-1.5 text-xs font-medium rounded-full bg-black text-white dark:bg-white dark:text-black inline-flex items-center gap-1.5 cursor-pointer hover:opacity-85"
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  <span>Print / Save PDF</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    downloadPrintableEssayHtml(article, printPreviewHtml)
+                  }
+                  className="px-3.5 py-1.5 text-xs font-medium rounded-full border border-neutral-300 dark:border-neutral-700 text-black dark:text-white hover:border-black dark:hover:border-white inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Download Printable Copy</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setPrintPreviewHtml(null)}
+                  aria-label="Close print preview"
+                  className="w-8 h-8 rounded-full inline-flex items-center justify-center text-neutral-500 hover:text-black dark:hover:text-white hover:bg-neutral-100 dark:hover:bg-neutral-900 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            <div className="flex-1 bg-neutral-100 dark:bg-neutral-950 p-3 sm:p-5 overflow-hidden">
+              <iframe
+                title="Printable Essay Preview"
+                srcDoc={printPreviewHtml}
+                className="w-full h-full bg-white rounded-md border border-neutral-300 dark:border-neutral-800 shadow-sm"
+              />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Selection-to-Flashcard Quick Modal */}
+      {flashcardModalOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="reader-fc-title"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-xs print:hidden"
+        >
+          <div className="w-full max-w-lg rounded-2xl bg-neutral-950 border border-neutral-800 shadow-2xl overflow-hidden">
+            <div className="px-5 py-4 bg-neutral-900 border-b border-neutral-800 flex items-center justify-between gap-3">
+              <div>
+                <h2
+                  id="reader-fc-title"
+                  className="font-display text-lg font-semibold text-white inline-flex items-center gap-2"
+                >
+                  <Layers className="w-4 h-4" />
+                  <span>Save Flashcard from Reading</span>
+                </h2>
+                <p className="text-xs text-neutral-400 truncate max-w-sm">
+                  {article.title}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setFlashcardModalOpen(false)}
+                aria-label="Close flashcard modal"
+                className="p-2 rounded-lg text-neutral-400 hover:text-white hover:bg-neutral-800 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4">
+              <div>
+                <div className="flex items-center justify-between gap-2 mb-1.5">
+                  <label
+                    htmlFor="reader-fc-term"
+                    className="text-xs font-medium text-neutral-300"
+                  >
+                    Term or Concept
+                  </label>
+                  <button
+                    type="button"
+                    disabled={flashcardAiLoading || (!flashcardTerm.trim() && !flashcardDefinition.trim())}
+                    onClick={() => void handleAiDraftFlashcard()}
+                    className="text-xs font-medium text-white hover:underline disabled:opacity-40 inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>{flashcardAiLoading ? "Drafting..." : "AI Draft Definition"}</span>
+                  </button>
+                </div>
+                <input
+                  id="reader-fc-term"
+                  type="text"
+                  value={flashcardTerm}
+                  onChange={(e) => setFlashcardTerm(e.target.value)}
+                  placeholder="Enter the legal term or concept..."
+                  maxLength={240}
+                  className="w-full px-3.5 min-h-[42px] text-sm bg-neutral-900 border border-neutral-700 rounded-xl text-white placeholder:text-neutral-500 focus:outline-none focus:border-white"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="reader-fc-def"
+                  className="block text-xs font-medium text-neutral-300 mb-1.5"
+                >
+                  Definition / Legal Rule
+                </label>
+                <textarea
+                  id="reader-fc-def"
+                  rows={4}
+                  value={flashcardDefinition}
+                  onChange={(e) => setFlashcardDefinition(e.target.value)}
+                  placeholder="Define the rule, principle, or test..."
+                  maxLength={4000}
+                  className="w-full px-3.5 py-2.5 text-sm bg-neutral-900 border border-neutral-700 rounded-xl text-white placeholder:text-neutral-500 focus:outline-none focus:border-white"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="reader-fc-ex"
+                  className="block text-xs font-medium text-neutral-300 mb-1.5"
+                >
+                  Context / Citation (Optional)
+                </label>
+                <input
+                  id="reader-fc-ex"
+                  type="text"
+                  value={flashcardExample}
+                  onChange={(e) => setFlashcardExample(e.target.value)}
+                  maxLength={1500}
+                  className="w-full px-3.5 min-h-[40px] text-sm bg-neutral-900 border border-neutral-700 rounded-xl text-white placeholder:text-neutral-500 focus:outline-none focus:border-white"
+                />
+              </div>
+
+              {flashcardError && (
+                <div
+                  role="alert"
+                  className="text-xs text-white bg-neutral-900 border border-neutral-700 rounded-xl px-3 py-2 flex flex-wrap items-center justify-between gap-2"
+                >
+                  <span>{flashcardError}</span>
+                </div>
+              )}
+
+              <div className="flex items-center justify-end gap-2.5 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setFlashcardModalOpen(false)}
+                  className="px-4 min-h-[40px] text-xs sm:text-sm text-neutral-400 hover:text-white cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={flashcardSaving}
+                  onClick={() => void handleSaveFlashcardModal()}
+                  className="px-5 min-h-[42px] rounded-full bg-white text-black text-xs sm:text-sm font-semibold hover:opacity-90 disabled:opacity-50 cursor-pointer"
+                >
+                  {flashcardSaving ? "Saving..." : "Save Flashcard"}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Visual Study Session Timer & Daily Goal Progress Overlay */}
+      <StudySessionOverlay
+        sessionSeconds={sessionSeconds}
+        todayTotalSeconds={todayStudySeconds + unsyncedSeconds}
+        dailyGoalMinutes={dailyGoalMinutes}
+        scrollPercent={scrollPercent}
+        isPaused={isTimerPaused}
+        currentStreakDays={currentStreakDays}
+        onTogglePause={() => setIsTimerPaused((prev) => !prev)}
+        onOpenProgress={onOpenProgress}
+      />
+
+      {/* Editorial Quote Image Generator Modal */}
+      <QuoteCardModal
+        open={Boolean(quoteImageText)}
+        quoteText={quoteImageText ?? ""}
+        article={article}
+        onClose={() => setQuoteImageText(null)}
+      />
+    </div>
+  );
+}
