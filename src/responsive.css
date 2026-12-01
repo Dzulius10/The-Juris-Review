@@ -1,0 +1,137 @@
+/* Shared layout safeguards for narrow screens, touch devices, and dynamic viewports. */
+:root {
+  color-scheme: dark;
+  --tjr-safe-top: env(safe-area-inset-top, 0px);
+  --tjr-safe-right: env(safe-area-inset-right, 0px);
+  --tjr-safe-bottom: env(safe-area-inset-bottom, 0px);
+  --tjr-safe-left: env(safe-area-inset-left, 0px);
+}
+
+html,
+body,
+#root {
+  width: 100%;
+  min-width: 320px;
+  min-height: 100%;
+  margin: 0;
+}
+
+body {
+  min-height: 100vh;
+  min-height: 100dvh;
+  padding-left: var(--tjr-safe-left);
+  padding-right: var(--tjr-safe-right);
+  overscroll-behavior-x: none;
+}
+
+#root {
+  min-height: 100vh;
+  min-height: 100dvh;
+  isolation: isolate;
+}
+
+/* Long legal citations, pasted text, URLs, and generated content must not widen a view. */
+:where(p, h1, h2, h3, h4, li, blockquote, figcaption, label, a, button, td, th) {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+:where(pre, code, textarea) {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  tab-size: 2;
+}
+
+pre {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+:where(img, video, canvas, iframe) {
+  max-width: 100%;
+}
+
+:where(input, textarea, select, button) {
+  font: inherit;
+}
+
+:where(input, textarea, select) {
+  max-width: 100%;
+}
+
+:where(button, [role="button"], input[type="button"], input[type="submit"]) {
+  touch-action: manipulation;
+}
+
+:where(button, a, input, textarea, select, [tabindex]):focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 3px;
+}
+
+/* Keep dialogs and drawers usable when the on-screen keyboard or browser bars appear. */
+:where([role="dialog"], [aria-modal="true"]) {
+  max-width: min(100vw, 100%);
+  max-height: calc(100dvh - var(--tjr-safe-top) - var(--tjr-safe-bottom) - 1rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+/* Fixed status/action affordances stay above home-indicator areas on installed PWAs. */
+.fixed[class*="bottom-"] {
+  bottom: max(1rem, var(--tjr-safe-bottom));
+}
+
+.fixed.inset-0 {
+  padding-top: var(--tjr-safe-top);
+  padding-right: var(--tjr-safe-right);
+  padding-bottom: var(--tjr-safe-bottom);
+  padding-left: var(--tjr-safe-left);
+}
+
+@media (max-width: 640px) {
+  html {
+    scroll-padding-top: calc(4.5rem + var(--tjr-safe-top));
+  }
+
+  body {
+    -webkit-text-size-adjust: 100%;
+  }
+
+  /* Prevent iOS Safari's automatic zoom on form focus. */
+  :where(input, textarea, select) {
+    font-size: max(16px, 1em);
+  }
+
+  :where(table) {
+    display: block;
+    width: 100%;
+    max-width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+}
+
+@media (max-width: 380px) {
+  :where(button) {
+    white-space: normal;
+  }
+}
+
+@media (orientation: landscape) and (max-height: 500px) {
+  :where([role="dialog"], [aria-modal="true"]) {
+    max-height: calc(100dvh - var(--tjr-safe-top) - var(--tjr-safe-bottom) - 0.5rem);
+  }
+}
+
+@media (hover: none) {
+  :where(button, a, [role="button"]) {
+    -webkit-tap-highlight-color: transparent;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+}

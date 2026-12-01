@@ -4,6 +4,7 @@ import App from "./App.tsx";
 import { ErrorBoundary } from "./components/ErrorBoundary.tsx";
 import { initBackgroundSyncBridge } from "./services/backgroundSync.ts";
 import "./index.css";
+import "./responsive.css";
 
 registerSW({ immediate: true });
 
@@ -30,7 +31,12 @@ if (import.meta.env.DEV && "serviceWorker" in navigator) {
 
 initBackgroundSyncBridge();
 
-createRoot(document.getElementById("root")!).render(
+const rootElement = document.getElementById("root");
+if (!rootElement) {
+  throw new Error("Missing app root element (#root).");
+}
+
+createRoot(rootElement).render(
   <ErrorBoundary>
     <App />
   </ErrorBoundary>
