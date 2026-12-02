@@ -7,6 +7,7 @@ import { AccountSuspendedScreen } from "./components/AccountSuspendedScreen";
 import { AskAIView } from "./components/AskAIView";
 import { AuthView } from "./components/AuthView";
 import { AuthorCardModal } from "./components/AuthorCardModal";
+import { ChannelsView } from "./components/ChannelsView";
 import { DiscussionCallPanel } from "./components/DiscussionCallPanel";
 import { CallsView } from "./components/CallsView";
 import { ActiveCallSession, DiscussionsView } from "./components/DiscussionsView";
@@ -57,6 +58,7 @@ import {
   submitModerationAppeal,
   subscribeDiscussions,
   subscribeFounderNotices,
+  subscribeOwnRoleGrant,
   subscribePublishedArticles,
   subscribeUserAiChats,
   subscribeUserCustomArticles,
@@ -68,7 +70,6 @@ import {
   updateUserPresence,
 } from "./firebase";
 import {
-  AccountRole,
   AiChatSession,
   AppNotification,
   AppUserDirectoryEntry,
@@ -166,7 +167,7 @@ function formatFriendlyAuthError(err: unknown): string {
     raw.toLowerCase().includes("missing or insufficient permissions") ||
     raw.includes("permission-denied")
   ) {
-    return "Account permission verification could not complete. Select Reader if joining as a new reader, or verify your Member/Founder Gmail, and try again.";
+    return "Account permission verification could not complete right now. Please try logging in again.";
   }
   if (raw.includes("auth/operation-not-allowed")) {
     return "Email/Password sign-in is not yet enabled in Firebase Console. Open project fleet-nirvana-q7cdj → Authentication → Sign-in method → Email/Password → Enable → Save.";
@@ -348,14 +349,14 @@ export default function App() {
       : null
   );
 
-  // Store pending login/signup profile & requested role so auth listener validates and lands Founders properly
+  // Store pending login/signup profile so auth listener updates new user profile fields cleanly
   const pendingAuthIntentRef = useRef<{
     mode: "login" | "signup";
-    requestedRole: AccountRole;
     displayName?: string;
     lawLevel?: string;
     country?: string;
   } | null>(null);
+  const roleUpgradeSignOutRef = useRef<string | null>(null);
 
   const stateRef = useRef({
     bookmarkedIds,
@@ -720,6 +721,40 @@ export default function App() {
     };
   }, []);
 
+  // Automatically log out a signed-in user once their account is confirmed as Member or Founder,
+  // so re-logging in activates their Member or Founder place cleanly.
+  useEffect(() => {
+    if (!profile?.uid || !profile.email) return;
+    const unsubGrant = subscribeOwnRoleGrant(profile.email, (grant) => {
+      if (!grant) return;
+      if (grant.role !== profile.role) {
+        const triggerKey = `${profile.uid}:${grant.role}`;
+        if (roleUpgradeSignOutRef.current === triggerKey) return;
+        roleUpgradeSignOutRef.current = triggerKey;
+        const confirmedLabel =
+          grant.role === "founder" ? "Founder" : "TJR Member";
+        void (async () => {
+          setActiveCall(null);
+          setCallMinimized(false);
+          setViewedDiscussionRoomId(null);
+          await updateUserPresence(profile.uid, false).catch(() => {});
+          await signOutAccount().catch(() => {});
+          setProfile(null);
+          setUserModeration(null);
+          setActiveArticleId(null);
+          setReaderFocusMode(false);
+          setActiveTab("account");
+          setAuthMode("login");
+          setAuthError(null);
+          setAuthNotice(
+            `Your account has been confirmed as a ${confirmedLabel}. You were logged out automatically — please log back in below to take your place as a ${confirmedLabel}.`
+          );
+        })();
+      }
+    });
+    return () => unsubGrant();
+  }, [profile?.uid, profile?.email, profile?.role]);
+
   // Live countdown ticker for 8-hour account restriction auto-unlock
   useEffect(() => {
     if (!userModeration || userModeration.suspendedUntilMs <= Date.now()) {
@@ -952,6 +987,8 @@ export default function App() {
         "progress",
         "ask",
         "discussions",
+        "calls",
+        "channels",
         "account",
       ].includes(viewParam)
     ) {
@@ -1790,13 +1827,12 @@ export default function App() {
     password: string;
     lawLevel: string;
     country: string;
-    requestedRole: AccountRole;
   }) => {
     setAuthError(null);
     setAuthNotice(null);
+    roleUpgradeSignOutRef.current = null;
     pendingAuthIntentRef.current = {
       mode: "signup",
-      requestedRole: input.requestedRole,
       displayName: input.displayName,
       lawLevel: input.lawLevel,
       country: input.country,
@@ -1816,13 +1852,12 @@ export default function App() {
   const handleSignInEmail = async (input: {
     email: string;
     password: string;
-    requestedRole: AccountRole;
   }) => {
     setAuthError(null);
     setAuthNotice(null);
+    roleUpgradeSignOutRef.current = null;
     pendingAuthIntentRef.current = {
       mode: "login",
-      requestedRole: input.requestedRole,
     };
     try {
       await signInWithEmail({
@@ -2285,7 +2320,6 @@ export default function App() {
               onOpenArticle={(id) => {
                 setActiveArticleId(id);
                 setActiveHighlightQuote(null);
-                window.scrollTo({ top: 0, behavior: "smooth" });
               }}
               profile={profile}
               isBookmarked={bookmarkedIds.includes(activeArticle.id)}
@@ -2448,6 +2482,8 @@ export default function App() {
               onDeletePublishedEssay={handleDeletePublishedEssay}
               onStartPrivateChat={handleStartPrivateChatFromFounder}
             />
+          ) : activeTab === "channels" ? (
+            <ChannelsView onBack={() => handleSelectTab("issue")} />
           ) : activeTab === "account" ? (
             <AuthView
               profile={profile}

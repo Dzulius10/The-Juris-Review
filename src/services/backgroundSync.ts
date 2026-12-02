@@ -32,6 +32,7 @@ export type SyncOperationType =
   | "deleteEssaySubmission"
   | "deletePublishedEssay"
   | "createFounderNotice"
+  | "updateFounderNotice"
   | "deleteFounderNotice"
   | "upsertRoleGrant"
   | "deleteRoleGrant";

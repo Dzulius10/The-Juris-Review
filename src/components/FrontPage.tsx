@@ -38,7 +38,6 @@ import { tjrLogoUrl } from "../assets/media";
 import { ConfirmDeletionDialog } from "./ConfirmDeletionDialog";
 import { DashboardWidgets } from "./DashboardWidgets";
 import { EditorialImage } from "./EditorialImage";
-import { SocialIconsBar } from "./SocialIconsBar";
 import { AppNavTab } from "./TopBar";
 
 interface FrontPageProps {
@@ -192,6 +191,7 @@ export function FrontPage({
   } | null>(null);
   const [deletingItem, setDeletingItem] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [brokenNoticeImageKey, setBrokenNoticeImageKey] = useState<string | null>(null);
 
   const [recentSearches, setRecentSearches] = useState<string[]>(() => {
     try {
@@ -445,7 +445,6 @@ export function FrontPage({
         </div>
 
         <div className="w-full lg:w-auto flex flex-col sm:flex-row lg:flex-col xl:flex-row items-start sm:items-center lg:items-end xl:items-center gap-3 min-w-0 lg:shrink-0">
-          <SocialIconsBar compact />
           <div className="flex flex-wrap items-center gap-2">
             {onOpenPublishEssay && (
               <button
@@ -596,34 +595,62 @@ export function FrontPage({
             </div>
 
             {profile.role === "founder" && (
-              <button
-                type="button"
-                onClick={() => onSelectTab("founder")}
-                aria-label="Open Founder Desk"
-                title="Founder Desk"
-                className="min-h-[38px] px-3.5 py-1.5 rounded-full bg-black text-white dark:bg-white dark:text-black text-xs font-medium inline-flex items-center gap-1.5 shrink-0 cursor-pointer hover:opacity-85 self-start sm:self-auto"
-              >
-                <Crown className="w-3.5 h-3.5" />
-                <span>Founder Desk</span>
-              </button>
+              <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto shrink-0">
+                <button
+                  type="button"
+                  onClick={() => onSelectTab("founder")}
+                  aria-label="Edit Directive in Founder Desk"
+                  title="Edit Directive"
+                  className="min-h-[38px] px-3.5 py-1.5 rounded-full border border-neutral-300 dark:border-neutral-700 text-black dark:text-white text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer hover:border-black dark:hover:border-white"
+                >
+                  <PenTool className="w-3.5 h-3.5" />
+                  <span>Edit Directive</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onSelectTab("founder")}
+                  aria-label="Open Founder Desk"
+                  title="Founder Desk"
+                  className="min-h-[38px] px-3.5 py-1.5 rounded-full bg-black text-white dark:bg-white dark:text-black text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer hover:opacity-85"
+                >
+                  <Crown className="w-3.5 h-3.5" />
+                  <span>Founder Desk</span>
+                </button>
+              </div>
             )}
           </div>
 
-          {founderNotices[0].image && (
-            <figure className="space-y-1">
-              <img
-                src={founderNotices[0].image}
-                alt={founderNotices[0].imageCaption || founderNotices[0].title}
-                referrerPolicy="no-referrer"
-                className="w-full max-h-72 object-cover rounded-lg border border-neutral-200 dark:border-neutral-800"
-              />
-              {founderNotices[0].imageCaption && (
-                <figcaption className="text-[11px] text-neutral-500 dark:text-neutral-400 italic">
-                  {founderNotices[0].imageCaption}
-                </figcaption>
-              )}
-            </figure>
-          )}
+          {founderNotices[0].image &&
+            brokenNoticeImageKey !== `${founderNotices[0].id}:${founderNotices[0].image}` && (
+              <figure className="space-y-1.5">
+                <div className="rounded-lg border border-neutral-200 dark:border-neutral-800 bg-black/50 overflow-hidden">
+                  <img
+                    src={founderNotices[0].image}
+                    alt={founderNotices[0].imageCaption || founderNotices[0].title}
+                    referrerPolicy="no-referrer"
+                    onError={() =>
+                      setBrokenNoticeImageKey(
+                        `${founderNotices[0].id}:${founderNotices[0].image}`
+                      )
+                    }
+                    className="w-full max-h-96 object-contain"
+                  />
+                </div>
+                {founderNotices[0].imageCaption && (
+                  <figcaption className="text-[11px] text-neutral-500 dark:text-neutral-400 italic">
+                    {founderNotices[0].imageCaption}
+                  </figcaption>
+                )}
+              </figure>
+            )}
+
+          {founderNotices[0].image &&
+            brokenNoticeImageKey === `${founderNotices[0].id}:${founderNotices[0].image}` &&
+            profile.role === "founder" && (
+              <p className="text-[11px] text-neutral-500 dark:text-neutral-400 italic">
+                Directive picture unavailable — open Founder Desk and click Edit to re-upload a permanent picture.
+              </p>
+            )}
         </section>
       )}
 

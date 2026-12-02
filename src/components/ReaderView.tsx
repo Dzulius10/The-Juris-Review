@@ -10,6 +10,7 @@ import {
   ExternalLink,
   Flame,
   Forward,
+  Highlighter,
   Layers,
   Lightbulb,
   Link2,
@@ -32,6 +33,7 @@ import { subscribeEssayReactions, toggleEssayReaction } from "../firebase";
 import { getAuthorProfile } from "../data/authors";
 import {
   EditorialReactionType,
+  EssayHighlight,
   EssayReactionCounts,
   ExplainResult,
   Flashcard,
@@ -107,6 +109,83 @@ interface ReaderViewProps {
   ) => void;
   onDeleteNote: (noteId: string) => void;
   onSaveFlashcard?: (card: Flashcard) => Promise<void> | void;
+}
+
+const ESSAY_SCROLL_STORAGE_KEY = "tjr_essay_scroll_v1";
+const ESSAY_HIGHLIGHTS_STORAGE_KEY = "tjr_essay_highlights_v1";
+
+interface SavedScrollPosition {
+  scrollY: number;
+  pct: number;
+  updatedAt: number;
+}
+
+function readSavedEssayScroll(
+  uid: string | undefined,
+  articleId: string
+): SavedScrollPosition | null {
+  try {
+    const raw = localStorage.getItem(ESSAY_SCROLL_STORAGE_KEY);
+    if (!raw) return null;
+    const map = JSON.parse(raw) as Record<string, SavedScrollPosition>;
+    return (
+      map[`${uid || "anon"}:${articleId}`] ??
+      map[`anon:${articleId}`] ??
+      null
+    );
+  } catch {
+    return null;
+  }
+}
+
+function writeSavedEssayScroll(
+  uid: string | undefined,
+  articleId: string,
+  scrollY: number,
+  pct: number
+): void {
+  try {
+    const raw = localStorage.getItem(ESSAY_SCROLL_STORAGE_KEY);
+    const map = raw ? (JSON.parse(raw) as Record<string, SavedScrollPosition>) : {};
+    map[`${uid || "anon"}:${articleId}`] = {
+      scrollY: Math.max(0, Math.round(scrollY)),
+      pct,
+      updatedAt: Date.now(),
+    };
+    localStorage.setItem(ESSAY_SCROLL_STORAGE_KEY, JSON.stringify(map));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function readSavedEssayHighlights(
+  uid: string | undefined,
+  articleId: string
+): EssayHighlight[] {
+  try {
+    const raw = localStorage.getItem(ESSAY_HIGHLIGHTS_STORAGE_KEY);
+    if (!raw) return [];
+    const map = JSON.parse(raw) as Record<string, EssayHighlight[]>;
+    const list = map[`${uid || "anon"}:${articleId}`] ?? map[`anon:${articleId}`];
+    return Array.isArray(list) ? list : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeSavedEssayHighlights(
+  uid: string | undefined,
+  articleId: string,
+  highlights: EssayHighlight[]
+): void {
+  try {
+    const raw = localStorage.getItem(ESSAY_HIGHLIGHTS_STORAGE_KEY);
+    const map = raw ? (JSON.parse(raw) as Record<string, EssayHighlight[]>) : {};
+    map[`${uid || "anon"}:${articleId}`] = highlights.slice(0, 80);
+    localStorage.setItem(ESSAY_HIGHLIGHTS_STORAGE_KEY, JSON.stringify(map));
+  } catch {
+    // ignore storage errors
+  }
 }
 
 export function ReaderView({
@@ -193,11 +272,17 @@ export function ReaderView({
   const [likeToDiscussOpen, setLikeToDiscussOpen] = useState(false);
   const [linkCopied, setLinkCopied] = useState(false);
   const [activeHighlightedQuote, setActiveHighlightedQuote] = useState<string | null>(null);
+  const [essayHighlights, setEssayHighlights] = useState<EssayHighlight[]>(() =>
+    readSavedEssayHighlights(profile?.uid, article.id)
+  );
 
   const proseContainerRef = useRef<HTMLDivElement>(null);
   const unsyncedRef = useRef(0);
   const recordStudyRef = useRef(onRecordStudySeconds);
   recordStudyRef.current = onRecordStudySeconds;
+  const scrollRestoredRef = useRef(false);
+  const initialPctRef = useRef(readingProgressPct);
+  initialPctRef.current = readingProgressPct;
 
   useEffect(() => {
     setSessionSeconds(0);
@@ -205,7 +290,8 @@ export function ReaderView({
     unsyncedRef.current = 0;
     setCitationPeek(null);
     setHighlightedFootnote(null);
-  }, [article.id]);
+    setEssayHighlights(readSavedEssayHighlights(profile?.uid, article.id));
+  }, [article.id, profile?.uid]);
 
   useEffect(() => {
     if (isTimerPaused) {
@@ -247,13 +333,19 @@ export function ReaderView({
     setPendingExplain(null);
     setSelectionBox(null);
     setHighlightedFootnote(null);
-    setScrollPercent(0);
-    window.scrollTo({ top: 0, behavior: "auto" });
+    scrollRestoredRef.current = false;
+
+    const savedScroll = readSavedEssayScroll(profile?.uid, article.id);
+    const fallbackPct = initialPctRef.current;
+    const shouldRestoreSaved =
+      !highlightQuote &&
+      ((savedScroll !== null && savedScroll.scrollY > 40) ||
+        (fallbackPct > 2 && fallbackPct < 98));
 
     let cancelled = false;
 
     const measureProgress = () => {
-      if (cancelled) return;
+      if (cancelled || !scrollRestoredRef.current) return;
       const doc = document.documentElement;
       const total = doc.scrollHeight - window.innerHeight;
       if (total <= 0) {
@@ -261,21 +353,45 @@ export function ReaderView({
         onProgressChange(100);
         return;
       }
-      const pct = Math.min(100, Math.max(0, Math.round((window.scrollY / total) * 100)));
+      const currentY = window.scrollY;
+      const pct = Math.min(100, Math.max(0, Math.round((currentY / total) * 100)));
       setScrollPercent(pct);
+      writeSavedEssayScroll(profile?.uid, article.id, currentY, pct);
       if (pct > 0) {
         onProgressChange(pct);
       }
     };
 
-    const rafId = window.requestAnimationFrame(measureProgress);
+    const restoreAndMeasure = () => {
+      if (cancelled) return;
+      const doc = document.documentElement;
+      const maxScroll = Math.max(0, doc.scrollHeight - window.innerHeight);
+      if (shouldRestoreSaved) {
+        const targetY =
+          savedScroll && savedScroll.scrollY > 40
+            ? Math.min(savedScroll.scrollY, maxScroll)
+            : Math.round((fallbackPct / 100) * maxScroll);
+        window.scrollTo({ top: Math.max(0, targetY), behavior: "auto" });
+      } else if (!highlightQuote) {
+        window.scrollTo({ top: 0, behavior: "auto" });
+      }
+      scrollRestoredRef.current = true;
+      measureProgress();
+    };
+
+    const rafId = window.requestAnimationFrame(restoreAndMeasure);
+    const lateRestoreId = shouldRestoreSaved
+      ? window.setTimeout(restoreAndMeasure, 140)
+      : null;
+
     window.addEventListener("scroll", measureProgress, { passive: true });
     return () => {
       cancelled = true;
       window.cancelAnimationFrame(rafId);
+      if (lateRestoreId !== null) window.clearTimeout(lateRestoreId);
       window.removeEventListener("scroll", measureProgress);
     };
-  }, [article.id, onProgressChange]);
+  }, [article.id, profile?.uid, highlightQuote, onProgressChange]);
 
   useEffect(() => {
     setActiveParagraphKey(null);
@@ -375,14 +491,16 @@ export function ReaderView({
   }, [focusMode, onToggleFocusMode]);
 
   useEffect(() => {
-    const handleMouseUp = () => {
+    let selectionTimer: number | null = null;
+
+    const syncSelectionToolbar = () => {
       const sel = window.getSelection();
       if (!sel || sel.isCollapsed) {
         setSelectionBox(null);
         return;
       }
       const text = sel.toString().trim();
-      if (text.length < 4 || text.length > 1200) {
+      if (text.length < 3 || text.length > 1500) {
         setSelectionBox(null);
         return;
       }
@@ -391,18 +509,90 @@ export function ReaderView({
         setSelectionBox(null);
         return;
       }
+      if (sel.rangeCount === 0) {
+        setSelectionBox(null);
+        return;
+      }
       const range = sel.getRangeAt(0);
       const rect = range.getBoundingClientRect();
       setSelectionBox({
         text,
-        top: Math.max(76, rect.top - 48),
-        left: Math.min(window.innerWidth - 336, Math.max(12, rect.left + rect.width / 2 - 156)),
+        top: Math.max(76, rect.top - 52),
+        left: Math.min(window.innerWidth - 360, Math.max(12, rect.left + rect.width / 2 - 165)),
       });
     };
 
-    document.addEventListener("mouseup", handleMouseUp);
-    return () => document.removeEventListener("mouseup", handleMouseUp);
+    const handleSelectionChange = () => {
+      if (selectionTimer !== null) {
+        window.clearTimeout(selectionTimer);
+      }
+      selectionTimer = window.setTimeout(syncSelectionToolbar, 140);
+    };
+
+    document.addEventListener("mouseup", syncSelectionToolbar);
+    document.addEventListener("touchend", handleSelectionChange, { passive: true });
+    document.addEventListener("selectionchange", handleSelectionChange);
+    return () => {
+      if (selectionTimer !== null) window.clearTimeout(selectionTimer);
+      document.removeEventListener("mouseup", syncSelectionToolbar);
+      document.removeEventListener("touchend", handleSelectionChange);
+      document.removeEventListener("selectionchange", handleSelectionChange);
+    };
   }, []);
+
+  const isTextHighlighted = useCallback(
+    (rawText: string): boolean => {
+      const normalized = rawText.trim();
+      if (!normalized) return false;
+      return essayHighlights.some(
+        (h) => h.text.toLowerCase() === normalized.toLowerCase()
+      );
+    },
+    [essayHighlights]
+  );
+
+  const toggleHighlightText = useCallback(
+    (rawText: string) => {
+      const normalized = rawText.trim().slice(0, 1500);
+      if (normalized.length < 3) return;
+      setEssayHighlights((prev) => {
+        const exists = prev.some(
+          (h) => h.text.toLowerCase() === normalized.toLowerCase()
+        );
+        const next = exists
+          ? prev.filter((h) => h.text.toLowerCase() !== normalized.toLowerCase())
+          : [
+              {
+                id: `hl-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                text: normalized,
+                createdAtMs: Date.now(),
+              },
+              ...prev,
+            ].slice(0, 80);
+        writeSavedEssayHighlights(profile?.uid, article.id, next);
+        return next;
+      });
+      setSelectionBox(null);
+      window.getSelection()?.removeAllRanges();
+    },
+    [article.id, profile?.uid]
+  );
+
+  const removeHighlightById = useCallback(
+    (highlightId: string) => {
+      setEssayHighlights((prev) => {
+        const next = prev.filter((h) => h.id !== highlightId);
+        writeSavedEssayHighlights(profile?.uid, article.id, next);
+        return next;
+      });
+    },
+    [article.id, profile?.uid]
+  );
+
+  const clearAllHighlights = useCallback(() => {
+    setEssayHighlights([]);
+    writeSavedEssayHighlights(profile?.uid, article.id, []);
+  }, [article.id, profile?.uid]);
 
   const requestExplanation = async (text: string, surroundingExcerpt?: string) => {
     setSelectionBox(null);
@@ -641,7 +831,7 @@ export function ReaderView({
             openLegalAuthorityPeek(matchRef.raw, matchRef.type);
           }}
           title={`Inspect ${matchRef.type === "statute" ? "statutory" : "case"} authority`}
-          className="inline underline decoration-dotted decoration-neutral-400 underline-offset-4 hover:decoration-white hover:text-white cursor-pointer transition-colors"
+          className="inline font-medium text-neutral-200 hover:text-white cursor-pointer transition-colors"
         >
           {matchRef.raw}
         </button>
@@ -651,12 +841,100 @@ export function ReaderView({
     return <Fragment key={keyPrefix}>{nodes}</Fragment>;
   };
 
+  const renderWithHighlights = (
+    segment: string,
+    keyPrefix: string,
+    wholeParagraphHighlight?: EssayHighlight
+  ): React.ReactNode => {
+    if (wholeParagraphHighlight) {
+      return (
+        <mark
+          key={`${keyPrefix}-hl-full`}
+          onClick={(e) => {
+            e.stopPropagation();
+            removeHighlightById(wholeParagraphHighlight.id);
+          }}
+          title="Highlighted passage — click to remove highlight"
+          className="bg-amber-300/30 text-white rounded-xs px-0.5 cursor-pointer hover:bg-amber-300/45 transition-colors"
+        >
+          {renderTextWithLegalCitations(segment, keyPrefix)}
+        </mark>
+      );
+    }
+
+    if (essayHighlights.length === 0 || !segment) {
+      return renderTextWithLegalCitations(segment, keyPrefix);
+    }
+
+    const sorted = [...essayHighlights]
+      .filter((h) => h.text.length >= 3)
+      .sort((a, b) => b.text.length - a.text.length);
+
+    const nodes: React.ReactNode[] = [];
+    let cursor = 0;
+    const lowerSegment = segment.toLowerCase();
+    let guard = 0;
+
+    while (cursor < segment.length && guard < 80) {
+      guard += 1;
+      let bestIdx = -1;
+      let bestMatch: EssayHighlight | null = null;
+      for (const hl of sorted) {
+        const idx = lowerSegment.indexOf(hl.text.toLowerCase(), cursor);
+        if (
+          idx !== -1 &&
+          (bestIdx === -1 ||
+            idx < bestIdx ||
+            (idx === bestIdx && hl.text.length > (bestMatch?.text.length ?? 0)))
+        ) {
+          bestIdx = idx;
+          bestMatch = hl;
+        }
+      }
+      if (bestIdx === -1 || !bestMatch) {
+        nodes.push(
+          renderTextWithLegalCitations(segment.slice(cursor), `${keyPrefix}-tail`)
+        );
+        break;
+      }
+      if (bestIdx > cursor) {
+        nodes.push(
+          renderTextWithLegalCitations(
+            segment.slice(cursor, bestIdx),
+            `${keyPrefix}-pre-${cursor}`
+          )
+        );
+      }
+      const matchedSlice = segment.slice(bestIdx, bestIdx + bestMatch.text.length);
+      const matchedId = bestMatch.id;
+      nodes.push(
+        <mark
+          key={`${keyPrefix}-hl-${bestIdx}`}
+          onClick={(e) => {
+            e.stopPropagation();
+            removeHighlightById(matchedId);
+          }}
+          title="Highlighted text — click to remove highlight"
+          className="bg-amber-300/35 text-white rounded-xs px-0.5 cursor-pointer hover:bg-amber-300/55 transition-colors"
+        >
+          {renderTextWithLegalCitations(matchedSlice, `${keyPrefix}-hlcit-${bestIdx}`)}
+        </mark>
+      );
+      cursor = bestIdx + bestMatch.text.length;
+    }
+
+    return <Fragment key={keyPrefix}>{nodes}</Fragment>;
+  };
+
   const renderParagraphWithFootnotes = (text: string) => {
+    const wholeMatch = essayHighlights.find(
+      (h) => h.text.toLowerCase() === text.trim().toLowerCase()
+    );
     const parts = text.split(/(\[\d+\])/g);
     return parts.map((part, idx) => {
       const match = part.match(/^\[(\d+)\]$/);
       if (!match) {
-        return renderTextWithLegalCitations(part, `seg-${idx}`);
+        return renderWithHighlights(part, `seg-${idx}`, wholeMatch);
       }
       const num = Number(match[1]);
       return (
@@ -668,7 +946,7 @@ export function ReaderView({
               openFootnotePeek(num);
             }}
             aria-label={`Peek footnote ${num}`}
-            className="font-mono text-[11px] font-semibold text-black dark:text-white underline hover:opacity-70 px-0.5 cursor-pointer"
+            className="font-mono text-[11px] font-semibold text-black dark:text-white hover:opacity-70 px-0.5 cursor-pointer"
           >
             [{num}]
           </button>
@@ -676,37 +954,6 @@ export function ReaderView({
       );
     });
   };
-
-  const { seriesName, seriesEssays, currentSeriesIndex, nextSeriesEssay } = (() => {
-    const list = allArticles.length > 0 ? allArticles : [article];
-    if (article.series) {
-      const matched = list
-        .filter((a) => a.series === article.series)
-        .sort((a, b) => (a.seriesOrder ?? 999) - (b.seriesOrder ?? 999));
-      const idx = matched.findIndex((a) => a.id === article.id);
-      return {
-        seriesName: article.series,
-        seriesEssays: matched,
-        currentSeriesIndex: idx,
-        nextSeriesEssay:
-          idx >= 0 && idx + 1 < matched.length ? matched[idx + 1] : null,
-      };
-    }
-    const groupKey = article.column || article.subject;
-    const matched = list.filter((a) =>
-      article.column ? a.column === article.column : a.subject === article.subject
-    );
-    const idx = matched.findIndex((a) => a.id === article.id);
-    return {
-      seriesName: `${groupKey} Series`,
-      seriesEssays: matched.length > 1 ? matched : [],
-      currentSeriesIndex: idx,
-      nextSeriesEssay:
-        matched.length > 1 && idx >= 0 && idx + 1 < matched.length
-          ? matched[idx + 1]
-          : null,
-    };
-  })();
 
   const proseSizeClass =
     preferences.fontSize === "sm"
@@ -1134,6 +1381,21 @@ export function ReaderView({
         >
           <button
             type="button"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => toggleHighlightText(selectionBox.text)}
+            className={`px-2.5 py-1.5 text-xs font-semibold rounded-sm inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
+              isTextHighlighted(selectionBox.text)
+                ? "bg-amber-200 text-black hover:bg-amber-300"
+                : "bg-amber-100 text-black hover:bg-amber-200"
+            }`}
+          >
+            <Highlighter className="w-3.5 h-3.5" />
+            <span>
+              {isTextHighlighted(selectionBox.text) ? "Unhighlight" : "Highlight"}
+            </span>
+          </button>
+          <button
+            type="button"
             onClick={() => void requestExplanation(selectionBox.text)}
             className="px-2.5 py-1.5 text-xs font-medium hover:bg-neutral-200 rounded-sm inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
           >
@@ -1261,7 +1523,7 @@ export function ReaderView({
                       <button
                         type="button"
                         onClick={() => onOpenAuthorProfile(article.author)}
-                        className="font-semibold text-black dark:text-white print:text-black underline-offset-4 hover:underline cursor-pointer"
+                        className="font-semibold text-black dark:text-white print:text-black hover:opacity-80 cursor-pointer"
                       >
                         {article.author}
                       </button>
@@ -1282,7 +1544,7 @@ export function ReaderView({
                         href={article.sourceUrl}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 font-medium text-black dark:text-white underline hover:opacity-75 print:hidden"
+                        className="inline-flex items-center gap-1 font-medium text-black dark:text-white hover:opacity-75 print:hidden"
                       >
                         <span>Read on {article.sourcePlatform ?? "Substack"}</span>
                         <ExternalLink className="w-3 h-3" />
@@ -1350,54 +1612,20 @@ export function ReaderView({
                       </>
                     )}
                   </button>
+                  {essayHighlights.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={clearAllHighlights}
+                      title="Clear highlights in this essay"
+                      className="min-h-[40px] px-3.5 py-2 rounded-full border border-amber-400/40 bg-amber-300/15 text-xs font-medium text-amber-200 hover:border-amber-300 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors"
+                    >
+                      <Highlighter className="w-3.5 h-3.5 shrink-0" />
+                      <span>
+                        Clear Highlights ({essayHighlights.length})
+                      </span>
+                    </button>
+                  )}
                 </div>
-
-                {seriesEssays.length > 1 && onOpenArticle && (
-                  <div
-                    data-testid="essay-series-bar"
-                    className="mt-5 p-3.5 rounded-xl border border-neutral-800 bg-neutral-950/90 flex flex-wrap items-center justify-between gap-3 print:hidden"
-                  >
-                    <div className="min-w-0">
-                      <p className="text-[10px] font-mono uppercase tracking-wider text-neutral-400">
-                        Essay Series · Part {currentSeriesIndex + 1} of {seriesEssays.length}
-                      </p>
-                      <p className="text-xs font-semibold text-white truncate">
-                        {seriesName}
-                      </p>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      {seriesEssays.map((item, idx) => {
-                        const isCurr = item.id === article.id;
-                        return (
-                          <button
-                            key={item.id}
-                            type="button"
-                            onClick={() => {
-                              if (!isCurr) onOpenArticle(item.id);
-                            }}
-                            title={item.title}
-                            className={`px-2.5 py-1 rounded-full text-[11px] font-mono border transition-colors ${
-                              isCurr
-                                ? "bg-white text-black border-white font-semibold cursor-default"
-                                : "border-neutral-800 text-neutral-300 hover:border-white hover:text-white cursor-pointer"
-                            }`}
-                          >
-                            Part {idx + 1}
-                          </button>
-                        );
-                      })}
-                      {nextSeriesEssay && (
-                        <button
-                          type="button"
-                          onClick={() => onOpenArticle(nextSeriesEssay.id)}
-                          className="px-3 py-1 rounded-full bg-white text-black text-[11px] font-semibold hover:bg-neutral-200 cursor-pointer"
-                        >
-                          Next Essay →
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                )}
               </header>
 
               {activeHighlightedQuote && (
@@ -1546,7 +1774,7 @@ export function ReaderView({
                           block: "start",
                         });
                       }}
-                      className="text-neutral-700 dark:text-neutral-300 hover:text-black dark:hover:text-white hover:underline cursor-pointer text-left"
+                      className="text-neutral-700 dark:text-neutral-300 hover:text-black dark:hover:text-white cursor-pointer text-left"
                     >
                       {section.heading}
                     </button>
@@ -1560,7 +1788,7 @@ export function ReaderView({
                           block: "start",
                         });
                       }}
-                      className="text-neutral-500 dark:text-neutral-400 hover:text-black dark:hover:text-white hover:underline cursor-pointer font-mono"
+                      className="text-neutral-500 dark:text-neutral-400 hover:text-black dark:hover:text-white cursor-pointer font-mono"
                     >
                       Footnotes ({article.footnotes.length})
                     </button>
@@ -1651,6 +1879,25 @@ export function ReaderView({
                                 type="button"
                                 onClick={(e) => {
                                   e.stopPropagation();
+                                  toggleHighlightText(paragraph);
+                                }}
+                                className={`min-h-[36px] px-3 py-1.5 rounded-full border text-[11px] font-medium inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${
+                                  isTextHighlighted(paragraph)
+                                    ? "bg-amber-300/25 border-amber-300 text-amber-100"
+                                    : "border-neutral-700 text-neutral-200 hover:border-white hover:text-white"
+                                }`}
+                              >
+                                <Highlighter className="w-3 h-3 shrink-0" />
+                                <span>
+                                  {isTextHighlighted(paragraph)
+                                    ? "Remove highlight"
+                                    : "Highlight"}
+                                </span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
                                   handleSaveSelectionNote(paragraph);
                                 }}
                                 className="min-h-[36px] px-3 py-1.5 rounded-full border border-neutral-700 text-[11px] font-medium text-neutral-300 hover:border-white hover:text-white cursor-pointer whitespace-nowrap shrink-0"
@@ -1709,33 +1956,6 @@ export function ReaderView({
                 </footer>
               )}
 
-              {nextSeriesEssay && onOpenArticle && (
-                <section
-                  aria-label="Next essay in series"
-                  className="mt-8 p-4 rounded-2xl border border-neutral-800 bg-neutral-950 flex flex-wrap items-center justify-between gap-3 print:hidden"
-                >
-                  <div className="min-w-0 flex-1">
-                    <p className="text-[10px] font-mono uppercase tracking-wider text-neutral-400">
-                      Continue {seriesName} · Part {currentSeriesIndex + 2} of{" "}
-                      {seriesEssays.length}
-                    </p>
-                    <p className="font-display text-base font-semibold text-white mt-0.5 truncate">
-                      {nextSeriesEssay.title}
-                    </p>
-                    <p className="text-xs text-neutral-400 truncate mt-0.5">
-                      {nextSeriesEssay.author} · {nextSeriesEssay.readTimeMinutes} min read
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => onOpenArticle(nextSeriesEssay.id)}
-                    className="min-h-[38px] px-4 py-1.5 rounded-full bg-white text-black text-xs font-semibold hover:bg-neutral-200 cursor-pointer shrink-0"
-                  >
-                    Next Essay →
-                  </button>
-                </section>
-              )}
-
               {citationPeek && (
                 <div
                   role="dialog"
@@ -1777,7 +1997,7 @@ export function ReaderView({
                           setCitationPeek(null);
                           jumpToFootnote(fn);
                         }}
-                        className="text-[11px] font-semibold text-white hover:underline cursor-pointer"
+                        className="text-[11px] font-semibold text-white hover:opacity-80 cursor-pointer"
                       >
                         Jump to Footnote [{citationPeek.fnId}] ↓
                       </button>
@@ -2187,7 +2407,7 @@ export function ReaderView({
                     type="button"
                     disabled={flashcardAiLoading || (!flashcardTerm.trim() && !flashcardDefinition.trim())}
                     onClick={() => void handleAiDraftFlashcard()}
-                    className="text-xs font-medium text-white hover:underline disabled:opacity-40 inline-flex items-center gap-1 cursor-pointer"
+                    className="text-xs font-medium text-white hover:opacity-80 disabled:opacity-40 inline-flex items-center gap-1 cursor-pointer"
                   >
                     <Sparkles className="w-3.5 h-3.5" />
                     <span>{flashcardAiLoading ? "Drafting..." : "AI Draft Definition"}</span>

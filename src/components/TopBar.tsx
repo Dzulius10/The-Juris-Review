@@ -20,6 +20,7 @@ export type AppNavTab =
   | "ask"
   | "discussions"
   | "calls"
+  | "channels"
   | "founder"
   | "users"
   | "account";
@@ -74,6 +75,7 @@ export function TopBar({
     { id: "ask", label: "Ask AI" },
     { id: "discussions", label: "Discussions" },
     { id: "calls", label: "Calls" },
+    { id: "channels", label: "Channels" },
     ...(profile?.role === "founder"
       ? [{ id: "founder" as AppNavTab, label: "Founder Desk" }]
       : []),

@@ -13,6 +13,7 @@ import {
   Mail,
   Megaphone,
   MessageSquare,
+  Pencil,
   PenTool,
   Plus,
   Search,
@@ -37,6 +38,7 @@ import {
   subscribeAllUsersForFounder,
   subscribeFounderNotices,
   subscribeRoleGrants,
+  updateFounderNotice,
   upsertRoleGrant,
 } from "../firebase";
 import {
@@ -51,7 +53,7 @@ import { ConfirmDeletionDialog } from "./ConfirmDeletionDialog";
 import { MemberAvatar } from "./MemberAvatar";
 import { SocialSyndicationPanel } from "./SocialSyndicationPanel";
 import { AppNavTab } from "./TopBar";
-import { uploadEditorialMedia } from "../utils/mediaUpload";
+import { compressNoticeImageToDataUrl } from "../utils/avatarCrop";
 
 interface FounderViewProps {
   profile: StudentProfile;
@@ -110,6 +112,18 @@ export function FounderView({
   const [savingNotice, setSavingNotice] = useState(false);
   const [noticeError, setNoticeError] = useState<string | null>(null);
   const noticeImageInputRef = useRef<HTMLInputElement>(null);
+
+  const [editingNoticeId, setEditingNoticeId] = useState<string | null>(null);
+  const [editNoticeTitle, setEditNoticeTitle] = useState("");
+  const [editNoticeBody, setEditNoticeBody] = useState("");
+  const [editNoticePriority, setEditNoticePriority] = useState<"standard" | "urgent">("standard");
+  const [editNoticeImageUrl, setEditNoticeImageUrl] = useState("");
+  const [editNoticeImageCaption, setEditNoticeImageCaption] = useState("");
+  const [uploadingEditNoticeImage, setUploadingEditNoticeImage] = useState(false);
+  const [savingEditNotice, setSavingEditNotice] = useState(false);
+  const [editNoticeError, setEditNoticeError] = useState<string | null>(null);
+  const [brokenNoticeImages, setBrokenNoticeImages] = useState<Record<string, boolean>>({});
+  const editNoticeImageInputRef = useRef<HTMLInputElement>(null);
 
   // Contributor Essay Submissions awaiting Founder Order
   const [submissions, setSubmissions] = useState<EssaySubmission[]>([]);
@@ -399,14 +413,91 @@ export function FounderView({
     }
     setUploadingNoticeImage(true);
     try {
-      const uploaded = await uploadEditorialMedia(file);
-      setNoticeImageUrl(uploaded.url);
+      const compressedDataUrl = await compressNoticeImageToDataUrl(file);
+      setNoticeImageUrl(compressedDataUrl);
     } catch (err) {
       setNoticeError(
-        err instanceof Error ? err.message : "Unable to upload bulletin picture."
+        err instanceof Error ? err.message : "Unable to process bulletin picture."
       );
     } finally {
       setUploadingNoticeImage(false);
+    }
+  };
+
+  const handleUploadEditNoticeImage = async (file: File | undefined) => {
+    if (!file) return;
+    setEditNoticeError(null);
+    if (!file.type.startsWith("image/") && !/\.(png|jpe?g|webp|gif)$/i.test(file.name)) {
+      setEditNoticeError("Choose a PNG, JPG, WebP, or GIF picture for the directive.");
+      return;
+    }
+    setUploadingEditNoticeImage(true);
+    try {
+      const compressedDataUrl = await compressNoticeImageToDataUrl(file);
+      setEditNoticeImageUrl(compressedDataUrl);
+    } catch (err) {
+      setEditNoticeError(
+        err instanceof Error ? err.message : "Unable to process directive picture."
+      );
+    } finally {
+      setUploadingEditNoticeImage(false);
+    }
+  };
+
+  const handleStartEditNotice = (notice: FounderNotice) => {
+    setEditNoticeError(null);
+    setEditingNoticeId(notice.id);
+    setEditNoticeTitle(notice.title);
+    setEditNoticeBody(notice.body);
+    setEditNoticePriority(notice.priority);
+    setEditNoticeImageUrl(notice.image ?? "");
+    setEditNoticeImageCaption(notice.imageCaption ?? "");
+  };
+
+  const handleCancelEditNotice = () => {
+    setEditingNoticeId(null);
+    setEditNoticeError(null);
+  };
+
+  const handleSaveEditNotice = async (e: FormEvent, noticeId: string) => {
+    e.preventDefault();
+    setEditNoticeError(null);
+    if (editNoticeTitle.trim().length < 3 || !editNoticeBody.trim()) {
+      setEditNoticeError("Enter a directive title and message.");
+      return;
+    }
+    const cleanImg = editNoticeImageUrl.trim();
+    if (
+      cleanImg &&
+      !cleanImg.startsWith("data:image/") &&
+      !cleanImg.startsWith("https://") &&
+      !cleanImg.startsWith("/assets/")
+    ) {
+      setEditNoticeError("Upload a picture or enter a valid https:// image URL.");
+      return;
+    }
+    setSavingEditNotice(true);
+    try {
+      await updateFounderNotice({
+        noticeId,
+        title: editNoticeTitle.trim(),
+        body: editNoticeBody.trim(),
+        priority: editNoticePriority,
+        image: cleanImg,
+        imageCaption: cleanImg ? editNoticeImageCaption.trim() : "",
+      });
+      setBrokenNoticeImages((prev) => {
+        const next = { ...prev };
+        delete next[noticeId];
+        return next;
+      });
+      setEditingNoticeId(null);
+    } catch (err) {
+      setEditNoticeError(
+        err instanceof Error ? err.message : "Unable to update Founder directive."
+      );
+    } finally {
+      setSavingEditNotice(false);
     }
   };
 
@@ -417,14 +508,24 @@ export function FounderView({
       setNoticeError("Enter a notice title and message.");
       return;
     }
+    const cleanImg = noticeImageUrl.trim();
+    if (
+      cleanImg &&
+      !cleanImg.startsWith("data:image/") &&
+      !cleanImg.startsWith("https://") &&
+      !cleanImg.startsWith("/assets/")
+    ) {
+      setNoticeError("Upload a picture or enter a valid https:// image URL.");
+      return;
+    }
     setSavingNotice(true);
     try {
       await createFounderNotice({
         title: noticeTitle.trim(),
         body: noticeBody.trim(),
         priority: noticePriority,
-        ...(noticeImageUrl.trim() ? { image: noticeImageUrl.trim() } : {}),
-        ...(noticeImageUrl.trim() && noticeImageCaption.trim()
+        ...(cleanImg ? { image: cleanImg } : {}),
+        ...(cleanImg && noticeImageCaption.trim()
           ? { imageCaption: noticeImageCaption.trim() }
           : {}),
         authorUid: profile.uid,
@@ -1216,7 +1317,7 @@ export function FounderView({
                       src={noticeImageUrl}
                       alt={noticeImageCaption || "Bulletin preview"}
                       referrerPolicy="no-referrer"
-                      className="w-full max-h-56 object-cover rounded-md border border-neutral-200 dark:border-neutral-800"
+                      className="w-full max-h-64 object-contain rounded-md border border-neutral-200 dark:border-neutral-800 bg-black/40"
                     />
                     <input
                       type="text"
@@ -1277,6 +1378,17 @@ export function FounderView({
               )}
             </form>
 
+            <input
+              ref={editNoticeImageInputRef}
+              type="file"
+              accept="image/png,image/jpeg,image/webp,image/gif"
+              className="hidden"
+              onChange={(e) => {
+                void handleUploadEditNoticeImage(e.target.files?.[0]);
+                e.target.value = "";
+              }}
+            />
+
             <div className="space-y-3 pt-2">
               {loadingNotices ? (
                 <div className="py-4 flex items-center justify-center gap-2 text-xs text-neutral-500">
@@ -1288,60 +1400,227 @@ export function FounderView({
                   No Founder notices published yet.
                 </p>
               ) : (
-                notices.map((notice) => (
-                  <article
-                    key={notice.id}
-                    className="p-4 rounded-lg border border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-950 space-y-2"
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="space-y-1 min-w-0">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          {notice.priority === "urgent" && (
-                            <span className="px-2 py-0.5 rounded-full bg-black text-white dark:bg-white dark:text-black text-[10px] font-mono uppercase font-semibold">
-                              Priority
+                notices.map((notice) => {
+                  const isEditingThis = editingNoticeId === notice.id;
+                  return (
+                    <article
+                      key={notice.id}
+                      className="p-4 rounded-lg border border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-950 space-y-2"
+                    >
+                      {isEditingThis ? (
+                        <form
+                          onSubmit={(e) => void handleSaveEditNotice(e, notice.id)}
+                          className="space-y-3"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[11px] font-mono uppercase tracking-wider text-neutral-500 dark:text-neutral-400">
+                              Editing Founder Directive
                             </span>
+                            <button
+                              type="button"
+                              onClick={handleCancelEditNotice}
+                              className="text-xs text-neutral-500 hover:text-black dark:hover:text-white inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                              <span>Cancel</span>
+                            </button>
+                          </div>
+
+                          <input
+                            type="text"
+                            maxLength={160}
+                            value={editNoticeTitle}
+                            onChange={(e) => setEditNoticeTitle(e.target.value)}
+                            placeholder="Directive title"
+                            className="w-full px-3 py-2 text-sm bg-white dark:bg-black border border-neutral-300 dark:border-neutral-800 rounded-md focus:outline-none focus:border-black dark:focus:border-white"
+                          />
+
+                          <textarea
+                            rows={3}
+                            maxLength={4000}
+                            value={editNoticeBody}
+                            onChange={(e) => setEditNoticeBody(e.target.value)}
+                            placeholder="Directive message..."
+                            className="w-full px-3 py-2 text-sm bg-white dark:bg-black border border-neutral-300 dark:border-neutral-800 rounded-md focus:outline-none focus:border-black dark:focus:border-white"
+                          />
+
+                          <div className="space-y-2">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => editNoticeImageInputRef.current?.click()}
+                                disabled={uploadingEditNoticeImage || savingEditNotice}
+                                className="min-h-[36px] px-3 py-1.5 rounded-full border border-neutral-300 dark:border-neutral-700 text-xs font-medium text-black dark:text-white hover:border-black dark:hover:border-white inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                              >
+                                {uploadingEditNoticeImage ? (
+                                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                ) : (
+                                  <ImagePlus className="w-3.5 h-3.5" />
+                                )}
+                                <span>
+                                  {editNoticeImageUrl ? "Change Picture" : "Add Picture"}
+                                </span>
+                              </button>
+                              {editNoticeImageUrl && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditNoticeImageUrl("");
+                                    setEditNoticeImageCaption("");
+                                  }}
+                                  className="min-h-[34px] px-2.5 py-1 rounded-full border border-neutral-300 dark:border-neutral-700 text-[11px] text-neutral-600 dark:text-neutral-300 hover:text-black dark:hover:text-white inline-flex items-center gap-1 cursor-pointer"
+                                >
+                                  <X className="w-3 h-3" />
+                                  <span>Remove Picture</span>
+                                </button>
+                              )}
+                            </div>
+
+                            {editNoticeImageUrl && (
+                              <div className="rounded-lg border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-black p-2.5 space-y-2">
+                                <img
+                                  src={editNoticeImageUrl}
+                                  alt={editNoticeImageCaption || "Directive preview"}
+                                  referrerPolicy="no-referrer"
+                                  className="w-full max-h-60 object-contain rounded-md border border-neutral-200 dark:border-neutral-800 bg-black/40"
+                                />
+                                <input
+                                  type="text"
+                                  maxLength={240}
+                                  value={editNoticeImageCaption}
+                                  onChange={(e) => setEditNoticeImageCaption(e.target.value)}
+                                  placeholder="Optional picture caption..."
+                                  className="w-full px-3 py-1.5 text-xs bg-white dark:bg-black border border-neutral-300 dark:border-neutral-800 rounded-md focus:outline-none focus:border-black dark:focus:border-white"
+                                />
+                              </div>
+                            )}
+                          </div>
+
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => setEditNoticePriority("standard")}
+                                className={`px-3 py-1 rounded-full text-xs border cursor-pointer ${
+                                  editNoticePriority === "standard"
+                                    ? "bg-black text-white border-black dark:bg-white dark:text-black dark:border-white"
+                                    : "border-neutral-300 dark:border-neutral-700 text-neutral-600 dark:text-neutral-400"
+                                }`}
+                              >
+                                Standard
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setEditNoticePriority("urgent")}
+                                className={`px-3 py-1 rounded-full text-xs border cursor-pointer ${
+                                  editNoticePriority === "urgent"
+                                    ? "bg-black text-white border-black dark:bg-white dark:text-black dark:border-white"
+                                    : "border-neutral-300 dark:border-neutral-700 text-neutral-600 dark:text-neutral-400"
+                                }`}
+                              >
+                                Priority Notice
+                              </button>
+                            </div>
+
+                            <button
+                              type="submit"
+                              disabled={savingEditNotice || uploadingEditNoticeImage}
+                              className="px-4 py-1.5 rounded-full bg-black text-white dark:bg-white dark:text-black text-xs font-semibold hover:opacity-85 disabled:opacity-50 inline-flex items-center gap-1.5 cursor-pointer"
+                            >
+                              {savingEditNotice ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              ) : (
+                                <Check className="w-3.5 h-3.5" />
+                              )}
+                              <span>Save Changes</span>
+                            </button>
+                          </div>
+
+                          {editNoticeError && (
+                            <p className="text-xs text-red-600 dark:text-red-400">
+                              {editNoticeError}
+                            </p>
                           )}
-                          <h3 className="font-display text-base font-semibold text-black dark:text-white">
-                            {notice.title}
-                          </h3>
-                        </div>
-                        <p className="text-[11px] font-mono text-neutral-500 dark:text-neutral-400">
-                          {notice.authorName} · {notice.createdAtLabel}
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setDeleteConfirmError(null);
-                          setPendingDelete({ kind: "notice", notice });
-                        }}
-                        title="Delete notice"
-                        aria-label={`Delete notice ${notice.title}`}
-                        className="p-1 text-neutral-500 hover:text-black dark:hover:text-white cursor-pointer shrink-0"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                    {notice.image && (
-                      <figure className="space-y-1">
-                        <img
-                          src={notice.image}
-                          alt={notice.imageCaption || notice.title}
-                          referrerPolicy="no-referrer"
-                          className="w-full max-h-72 object-cover rounded-lg border border-neutral-200 dark:border-neutral-800"
-                        />
-                        {notice.imageCaption && (
-                          <figcaption className="text-[11px] text-neutral-500 dark:text-neutral-400 italic">
-                            {notice.imageCaption}
-                          </figcaption>
-                        )}
-                      </figure>
-                    )}
-                    <p className="text-xs text-neutral-700 dark:text-neutral-300 leading-relaxed whitespace-pre-wrap">
-                      {notice.body}
-                    </p>
-                  </article>
-                ))
+                        </form>
+                      ) : (
+                        <>
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="space-y-1 min-w-0">
+                              <div className="flex items-center gap-2 flex-wrap">
+                                {notice.priority === "urgent" && (
+                                  <span className="px-2 py-0.5 rounded-full bg-black text-white dark:bg-white dark:text-black text-[10px] font-mono uppercase font-semibold">
+                                    Priority
+                                  </span>
+                                )}
+                                <h3 className="font-display text-base font-semibold text-black dark:text-white">
+                                  {notice.title}
+                                </h3>
+                              </div>
+                              <p className="text-[11px] font-mono text-neutral-500 dark:text-neutral-400">
+                                {notice.authorName} · {notice.createdAtLabel}
+                                {notice.updatedAtMs ? " · Edited" : ""}
+                              </p>
+                            </div>
+                            <div className="flex items-center gap-1 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => handleStartEditNotice(notice)}
+                                title="Edit directive"
+                                aria-label={`Edit directive ${notice.title}`}
+                                className="p-1.5 rounded-md text-neutral-500 hover:text-black dark:hover:text-white cursor-pointer"
+                              >
+                                <Pencil className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setDeleteConfirmError(null);
+                                  setPendingDelete({ kind: "notice", notice });
+                                }}
+                                title="Delete notice"
+                                aria-label={`Delete notice ${notice.title}`}
+                                className="p-1.5 rounded-md text-neutral-500 hover:text-black dark:hover:text-white cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                          {notice.image && !brokenNoticeImages[notice.id] && (
+                            <figure className="space-y-1">
+                              <div className="rounded-lg border border-neutral-200 dark:border-neutral-800 bg-black/50 overflow-hidden">
+                                <img
+                                  src={notice.image}
+                                  alt={notice.imageCaption || notice.title}
+                                  referrerPolicy="no-referrer"
+                                  onError={() =>
+                                    setBrokenNoticeImages((prev) => ({
+                                      ...prev,
+                                      [notice.id]: true,
+                                    }))
+                                  }
+                                  className="w-full max-h-80 object-contain"
+                                />
+                              </div>
+                              {notice.imageCaption && (
+                                <figcaption className="text-[11px] text-neutral-500 dark:text-neutral-400 italic">
+                                  {notice.imageCaption}
+                                </figcaption>
+                              )}
+                            </figure>
+                          )}
+                          {notice.image && brokenNoticeImages[notice.id] && (
+                            <p className="text-[11px] text-neutral-500 dark:text-neutral-400 italic border border-dashed border-neutral-300 dark:border-neutral-800 rounded-md px-3 py-2">
+                              Previous picture expired from temporary storage — click Edit above to re-upload a permanent picture.
+                            </p>
+                          )}
+                          <p className="text-xs text-neutral-700 dark:text-neutral-300 leading-relaxed whitespace-pre-wrap">
+                            {notice.body}
+                          </p>
+                        </>
+                      )}
+                    </article>
+                  );
+                })
               )}
             </div>
           </section>

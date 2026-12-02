@@ -239,6 +239,7 @@ export interface DiscussionThread {
   lastMessagePreview: string;
   pinnedMessage?: DiscussionPinnedMessage | null;
   adminsOnly?: boolean;
+  editSettingsAdminsOnly?: boolean;
   createdAtLabel: string;
   updatedAtLabel: string;
   updatedAtMs: number;
@@ -397,6 +398,7 @@ export interface PrivateDiscussionThread {
   creatorUid: string;
   adminUids?: string[];
   adminsOnly?: boolean;
+  editSettingsAdminsOnly?: boolean;
   participantUids: string[];
   participants: PrivateDiscussionParticipant[];
   replyCount: number;
@@ -416,6 +418,7 @@ export interface ChamberRoomThread {
   creatorName: string;
   adminUids?: string[];
   adminsOnly?: boolean;
+  editSettingsAdminsOnly?: boolean;
   participantUids?: string[];
   participants?: PrivateDiscussionParticipant[];
   replyCount: number;
@@ -508,6 +511,12 @@ export interface RoleGrantEntry {
   updatedAtMs: number;
 }
 
+export interface EssayHighlight {
+  id: string;
+  text: string;
+  createdAtMs: number;
+}
+
 export interface FounderNotice {
   id: string;
   title: string;
@@ -519,6 +528,7 @@ export interface FounderNotice {
   authorName: string;
   createdAtLabel: string;
   createdAtMs: number;
+  updatedAtMs?: number;
 }
 
 export interface EssaySubmission {

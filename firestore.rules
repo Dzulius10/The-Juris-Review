@@ -46,6 +46,18 @@ service cloud.firestore {
         );
     }
 
+    function isValidNoticeImageUrl(url) {
+      return url is string &&
+        url.size() <= 200000 &&
+        (
+          url.size() == 0 ||
+          url.matches('^https://.*$') ||
+          url.matches('^/api/(media|discussions)/files/[a-zA-Z0-9._-]+$') ||
+          url.matches('^/assets/[A-Za-z0-9._/-]+$') ||
+          url.matches('^data:image/(jpeg|jpg|png|webp|gif);base64,[A-Za-z0-9+/=]+$')
+        );
+    }
+
     function hasAuthEmail() {
       return isAuthenticated() &&
         'email' in request.auth.token &&
@@ -112,6 +124,10 @@ service cloud.firestore {
 
     function canSendInRoom(roomData, isRoomAdmin) {
       return !('adminsOnly' in roomData) || roomData.adminsOnly != true || isRoomAdmin;
+    }
+
+    function canEditRoomSettings(roomData, isRoomAdmin) {
+      return isRoomAdmin || ('editSettingsAdminsOnly' in roomData && roomData.editSettingsAdminsOnly == false);
     }
 
     function isValidRoleAssignment(data) {
@@ -285,7 +301,8 @@ service cloud.firestore {
           'authorUid',
           'authorName',
           'createdAtLabel',
-          'createdAt'
+          'createdAt',
+          'updatedAt'
         ]) &&
         data.id == noticeId &&
         data.title is string &&
@@ -295,7 +312,7 @@ service cloud.firestore {
         data.body.size() >= 1 &&
         data.body.size() <= 4000 &&
         data.priority in ['standard', 'urgent'] &&
-        (!('image' in data) || isValidMediaUrl(data.image)) &&
+        (!('image' in data) || isValidNoticeImageUrl(data.image)) &&
         (!('imageCaption' in data) || (data.imageCaption is string && data.imageCaption.size() <= 240)) &&
         data.authorUid is string &&
         data.authorUid.size() >= 1 &&
@@ -306,7 +323,8 @@ service cloud.firestore {
         data.createdAtLabel is string &&
         data.createdAtLabel.size() >= 1 &&
         data.createdAtLabel.size() <= 40 &&
-        data.createdAt is timestamp;
+        data.createdAt is timestamp &&
+        (!('updatedAt' in data) || data.updatedAt is timestamp);
     }
 
     function hasValidPublishedArticleFields(data, articleId) {
@@ -808,6 +826,7 @@ service cloud.firestore {
           'lastMessagePreview',
           'pinnedMessage',
           'adminsOnly',
+          'editSettingsAdminsOnly',
           'createdAtLabel',
           'updatedAtLabel',
           'createdAt',
@@ -846,6 +865,7 @@ service cloud.firestore {
         data.lastMessagePreview.size() <= 240 &&
         (!('pinnedMessage' in data) || isValidPinnedMessage(data.pinnedMessage)) &&
         (!('adminsOnly' in data) || data.adminsOnly is bool) &&
+        (!('editSettingsAdminsOnly' in data) || data.editSettingsAdminsOnly is bool) &&
         data.createdAtLabel is string &&
         data.createdAtLabel.size() >= 1 &&
         data.createdAtLabel.size() <= 40 &&
@@ -1037,6 +1057,7 @@ service cloud.firestore {
           'creatorUid',
           'adminUids',
           'adminsOnly',
+          'editSettingsAdminsOnly',
           'participantUids',
           'participants',
           'replyCount',
@@ -1063,6 +1084,7 @@ service cloud.firestore {
           (data.adminUids.size() == 0 || data.adminUids[0] is string)
         )) &&
         (!('adminsOnly' in data) || data.adminsOnly is bool) &&
+        (!('editSettingsAdminsOnly' in data) || data.editSettingsAdminsOnly is bool) &&
         data.participantUids is list &&
         data.participantUids.size() >= 2 &&
         data.participantUids.size() <= 250 &&
@@ -1109,6 +1131,7 @@ service cloud.firestore {
           'creatorName',
           'adminUids',
           'adminsOnly',
+          'editSettingsAdminsOnly',
           'replyCount',
           'lastMessagePreview',
           'pinnedMessage',
@@ -1136,6 +1159,7 @@ service cloud.firestore {
           (data.adminUids.size() == 0 || data.adminUids[0] is string)
         )) &&
         (!('adminsOnly' in data) || data.adminsOnly is bool) &&
+        (!('editSettingsAdminsOnly' in data) || data.editSettingsAdminsOnly is bool) &&
         data.replyCount is int &&
         data.replyCount >= 0 &&
         data.replyCount <= 1000000 &&
@@ -1378,7 +1402,17 @@ service cloud.firestore {
               'body',
               'category',
               'adminsOnly',
+              'editSettingsAdminsOnly',
               'pinnedMessage',
+              'updatedAtLabel',
+              'updatedAt'
+            ])
+          ) ||
+          (
+            canEditRoomSettings(resource.data, isPublicThreadAdmin(resource.data)) &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'title',
+              'body',
               'updatedAtLabel',
               'updatedAt'
             ])
@@ -1473,7 +1507,21 @@ service cloud.firestore {
         hasValidFounderNoticeFields(request.resource.data, noticeId) &&
         request.resource.data.authorUid == request.auth.uid &&
         request.resource.data.createdAt == request.time;
-      allow update: if false;
+      allow update: if isValidId(noticeId) &&
+        isFounder() &&
+        hasValidFounderNoticeFields(request.resource.data, noticeId) &&
+        request.resource.data.id == resource.data.id &&
+        request.resource.data.authorUid == resource.data.authorUid &&
+        request.resource.data.createdAt == resource.data.createdAt &&
+        request.resource.data.updatedAt == request.time &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'title',
+          'body',
+          'priority',
+          'image',
+          'imageCaption',
+          'updatedAt'
+        ]);
       allow delete: if isValidId(noticeId) && isFounder();
     }
 
@@ -1634,8 +1682,18 @@ service cloud.firestore {
           (
             canSendInRoom(resource.data, isPrivateChatAdmin(resource.data)) &&
             request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-              'title',
               'pinnedMessage',
+              'updatedAtLabel',
+              'updatedAt'
+            ])
+          ) ||
+          (
+            resource.data.kind == 'group' &&
+            canEditRoomSettings(resource.data, isPrivateChatAdmin(resource.data)) &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'title',
+              'description',
+              'avatarUrl',
               'updatedAtLabel',
               'updatedAt'
             ])
@@ -1648,6 +1706,7 @@ service cloud.firestore {
               'description',
               'avatarUrl',
               'adminsOnly',
+              'editSettingsAdminsOnly',
               'adminUids',
               'participantUids',
               'participants',
@@ -1775,7 +1834,18 @@ service cloud.firestore {
               'avatarUrl',
               'adminUids',
               'adminsOnly',
+              'editSettingsAdminsOnly',
               'pinnedMessage',
+              'updatedAtLabel',
+              'updatedAt'
+            ])
+          ) ||
+          (
+            canEditRoomSettings(resource.data, isChamberRoomAdmin(resource.data)) &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'title',
+              'description',
+              'avatarUrl',
               'updatedAtLabel',
               'updatedAt'
             ])

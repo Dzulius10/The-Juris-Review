@@ -2,7 +2,6 @@ import { FormEvent, useEffect, useRef, useState } from "react";
 import {
   AlertCircle,
   ArrowLeft,
-  Award,
   BookOpen,
   Camera,
   Check,
@@ -20,10 +19,9 @@ import {
   UserPlus,
 } from "lucide-react";
 import { tjrLogoUrl } from "../assets/media";
-import { AccountRole, StudentProfile } from "../types/journal";
+import { StudentProfile } from "../types/journal";
 import { cropAvatarToDataUrl } from "../utils/avatarCrop";
 import { MemberAvatar } from "./MemberAvatar";
-import { SocialIconsBar } from "./SocialIconsBar";
 import { AppNavTab } from "./TopBar";
 
 interface AuthViewProps {
@@ -42,12 +40,10 @@ interface AuthViewProps {
     password: string;
     lawLevel: string;
     country: string;
-    requestedRole: AccountRole;
   }) => Promise<void>;
   onSignInEmail: (input: {
     email: string;
     password: string;
-    requestedRole: AccountRole;
   }) => Promise<void>;
   onResetPassword: (email: string) => Promise<void>;
   onResendVerification: () => Promise<void>;
@@ -88,28 +84,6 @@ const LAW_LEVEL_OPTIONS = [
 
 const DAILY_GOAL_PRESETS = [15, 30, 45, 60, 90];
 
-const ROLE_OPTIONS: Array<{
-  id: AccountRole;
-  label: string;
-  caption: string;
-}> = [
-  {
-    id: "reader",
-    label: "Reader",
-    caption: "Open access for everyone",
-  },
-  {
-    id: "member",
-    label: "Member",
-    caption: "Confirmed TJR Member Gmail required",
-  },
-  {
-    id: "founder",
-    label: "Founder",
-    caption: "Confirmed Founder Gmail · unlocks Founder Desk",
-  },
-];
-
 export function AuthView({
   profile,
   emailVerified,
@@ -137,7 +111,6 @@ export function AuthView({
   }, [initialMode]);
 
   // Auth form fields
-  const [selectedRole, setSelectedRole] = useState<AccountRole>("reader");
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -217,13 +190,11 @@ export function AuthView({
           password,
           lawLevel: signupLawLevel,
           country: signupCountry,
-          requestedRole: selectedRole,
         });
       } else {
         await onSignInEmail({
           email: email.trim(),
           password,
-          requestedRole: selectedRole,
         });
       }
     } catch (err) {
@@ -521,80 +492,9 @@ export function AuthView({
               </div>
 
               <form onSubmit={handleAuthSubmit} className="space-y-4">
-                {/* Role Selection: Reader, Member, or Founder */}
-                <div className="space-y-2">
-                  <span className="block text-xs font-semibold text-black dark:text-white">
-                    {mode === "signup"
-                      ? "Account Role (Who are you joining as?)"
-                      : "Sign In As (Reader, Member, or Founder)"}
-                  </span>
-                  <div className="grid grid-cols-3 gap-2">
-                    {ROLE_OPTIONS.map((opt) => {
-                      const active = selectedRole === opt.id;
-                      return (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          onClick={() => {
-                            setSelectedRole(opt.id);
-                            setLocalError(null);
-                          }}
-                          className={`min-h-[68px] p-2.5 sm:p-3 rounded-lg border text-left transition-colors cursor-pointer ${
-                            active
-                              ? "bg-black text-white border-black dark:bg-white dark:text-black dark:border-white"
-                              : "bg-neutral-50 dark:bg-neutral-950 border-neutral-200 dark:border-neutral-800 text-black dark:text-white hover:border-black dark:hover:border-white"
-                          }`}
-                        >
-                          <div className="flex items-center gap-1.5 text-xs sm:text-sm font-semibold">
-                            {opt.id === "founder" ? (
-                              <Crown className="w-3.5 h-3.5 shrink-0" />
-                            ) : opt.id === "member" ? (
-                              <Award className="w-3.5 h-3.5 shrink-0" />
-                            ) : (
-                              <BookOpen className="w-3.5 h-3.5 shrink-0" />
-                            )}
-                            <span>{opt.label}</span>
-                          </div>
-                          <p
-                            className={`mt-1 text-[11px] leading-snug ${
-                              active
-                                ? "opacity-80"
-                                : "text-neutral-500 dark:text-neutral-400"
-                            }`}
-                          >
-                            {opt.caption}
-                          </p>
-                        </button>
-                      );
-                    })}
-                  </div>
-                  {(selectedRole === "member" || selectedRole === "founder") && (
-                    <div className="text-[11px] text-neutral-600 dark:text-neutral-400 leading-relaxed bg-neutral-50 dark:bg-neutral-950 border border-neutral-200 dark:border-neutral-800 rounded-md px-3 py-2 space-y-1">
-                      <p>
-                        {selectedRole === "founder"
-                          ? "Founder access verifies your Gmail against the approved TJR Founders list and opens your Founder Desk."
-                          : "Member access verifies your Gmail against the Founders' confirmed TJR Members list."}
-                      </p>
-                      {mode === "login" && (
-                        <p>
-                          Don&apos;t have an account yet?{" "}
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setMode("signup");
-                              setLocalError(null);
-                              setNotice(null);
-                            }}
-                            className="font-semibold text-black dark:text-white underline cursor-pointer"
-                          >
-                            Create Account
-                          </button>{" "}
-                          with your confirmed Gmail first.
-                        </p>
-                      )}
-                    </div>
-                  )}
-                </div>
+                <p className="text-xs text-neutral-600 dark:text-neutral-400 leading-relaxed bg-neutral-50 dark:bg-neutral-950 border border-neutral-200 dark:border-neutral-800 rounded-md px-3.5 py-2.5">
+                  New accounts join automatically as Readers. Confirmed Members and Founders assume their role automatically upon login.
+                </p>
 
                 {mode === "signup" && (
                   <>
@@ -1193,7 +1093,15 @@ export function AuthView({
             </div>
 
             <div className="flex flex-wrap items-center gap-3.5 text-xs text-neutral-400">
-              <SocialIconsBar compact />
+              {onSelectTab && (
+                <button
+                  type="button"
+                  onClick={() => onSelectTab("channels")}
+                  className="px-3.5 py-1.5 rounded-full border border-neutral-800 bg-black text-xs text-neutral-200 hover:border-white hover:text-white transition-colors cursor-pointer"
+                >
+                  Official Channels
+                </button>
+              )}
               <a
                 href="mailto:thejurisreview@gmail.com"
                 className="hover:text-white underline-offset-4 hover:underline"

@@ -100,72 +100,48 @@ export async function emailToGrantId(email: string): Promise<string> {
     .join("");
 }
 
+export async function resolveAutomaticUserRole(
+  user: User
+): Promise<{ role: AccountRole; roleGrantId?: string }> {
+  const emailLower = (user.email || "").trim().toLowerCase();
+  if (!emailLower) {
+    return { role: "reader" };
+  }
+
+  if (BOOTSTRAP_FOUNDER_EMAILS.has(emailLower)) {
+    return { role: "founder" };
+  }
+
+  try {
+    const grantId = await emailToGrantId(emailLower);
+    const grantRef = doc(db, "roleGrants", grantId);
+    await user.getIdToken();
+    const grantSnap = await getDoc(grantRef);
+    if (grantSnap.exists()) {
+      const grantData = grantSnap.data() as Record<string, unknown>;
+      if (grantData.role === "founder") {
+        return { role: "founder", roleGrantId: grantId };
+      }
+      if (grantData.role === "member") {
+        return { role: "member", roleGrantId: grantId };
+      }
+    }
+  } catch {
+    // Default safely to reader when no role grant exists or lookup is offline
+  }
+
+  return { role: "reader" };
+}
+
 export async function verifyUserRoleAccess(
   user: User,
   requestedRole: AccountRole
 ): Promise<{ role: AccountRole; roleGrantId?: string }> {
+  const autoResolved = await resolveAutomaticUserRole(user);
   if (requestedRole === "reader") {
-    return { role: "reader" };
+    return { role: autoResolved.role, roleGrantId: autoResolved.roleGrantId };
   }
-
-  const emailLower = (user.email || "").trim().toLowerCase();
-  if (!emailLower) {
-    throw new Error(
-      "ROLE_NOT_AUTHORIZED:This account has no email address. Only Reader mode is available without a confirmed email."
-    );
-  }
-
-  if (BOOTSTRAP_FOUNDER_EMAILS.has(emailLower)) {
-    return {
-      role: requestedRole === "member" ? "member" : "founder",
-    };
-  }
-
-  const grantId = await emailToGrantId(emailLower);
-  const grantRef = doc(db, "roleGrants", grantId);
-  let grantSnap;
-  try {
-    await user.getIdToken();
-    grantSnap = await getDoc(grantRef);
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    throw new Error(
-      `ROLE_NOT_AUTHORIZED:Unable to verify ${requestedRole} permissions for ${emailLower} (${msg}). Try selecting Reader or ask a Founder to verify your Gmail in the Founder Desk.`
-    );
-  }
-
-  if (!grantSnap.exists()) {
-    throw new Error(
-      requestedRole === "founder"
-        ? `ROLE_NOT_AUTHORIZED:${emailLower} is not confirmed on the TJR Founders list. Ask a Founder to confirm your Gmail in the Founder Desk, or select Reader.`
-        : `ROLE_NOT_AUTHORIZED:${emailLower} is not confirmed on the TJR Members list. Ask a Founder to confirm your Gmail in the Founder Desk, or select Reader.`
-    );
-  }
-
-  const grantData = grantSnap.data() as Record<string, unknown>;
-  const grantedRole =
-    grantData.role === "founder"
-      ? "founder"
-      : grantData.role === "member"
-        ? "member"
-        : "reader";
-
-  if (requestedRole === "founder" && grantedRole !== "founder") {
-    throw new Error(
-      `ROLE_NOT_FOUNDER:${emailLower} is confirmed as a TJR Member, not a Founder. Select Member or Reader to log in.`
-    );
-  }
-
-  if (requestedRole === "member" && grantedRole !== "member" && grantedRole !== "founder") {
-    throw new Error(
-      `ROLE_NOT_AUTHORIZED:${emailLower} does not hold Member status. Select Reader to continue.`
-    );
-  }
-
-  return {
-    role: requestedRole,
-    roleGrantId: grantId,
-  };
+  return autoResolved;
 }
 
 const app = initializeApp(firebaseConfig);
@@ -368,16 +344,9 @@ export async function loadOrCreateUserAccount(
     // Proceed cleanly if token refresh is offline
   }
 
-  let verifiedRole: AccountRole | null = null;
-  let verifiedGrantId: string | undefined;
-  if (authOverrides?.requestedRole) {
-    const verification = await verifyUserRoleAccess(
-      user,
-      authOverrides.requestedRole
-    );
-    verifiedRole = verification.role;
-    verifiedGrantId = verification.roleGrantId;
-  }
+  const resolvedVerification = await resolveAutomaticUserRole(user);
+  const verifiedRole: AccountRole = resolvedVerification.role;
+  const verifiedGrantId: string | undefined = resolvedVerification.roleGrantId;
 
   try {
     const snap = await getDoc(ref);
@@ -487,12 +456,11 @@ export async function loadOrCreateUserAccount(
           : "reader";
 
     let resolvedRole: AccountRole = verifiedRole ?? storedRole;
-    if (!verifiedRole && BOOTSTRAP_FOUNDER_EMAILS.has(emailLower) && storedRole === "reader") {
+    if (BOOTSTRAP_FOUNDER_EMAILS.has(emailLower)) {
       resolvedRole = "founder";
     }
     const resolvedGrantId =
-      verifiedGrantId ??
-      (typeof data.roleGrantId === "string" ? data.roleGrantId : undefined);
+      resolvedRole === "reader" ? undefined : verifiedGrantId;
 
     const remoteBookmarks = Array.isArray(data.bookmarkedIds)
       ? (data.bookmarkedIds as unknown[])
@@ -600,7 +568,7 @@ export async function loadOrCreateUserAccount(
 
     const roleChanged =
       resolvedRole !== storedRole ||
-      (verifiedGrantId !== undefined && verifiedGrantId !== data.roleGrantId);
+      (resolvedGrantId ?? "") !== (typeof data.roleGrantId === "string" ? data.roleGrantId : "");
 
     const needsSchemaHeal =
       typeof data.uid !== "string" ||
@@ -659,6 +627,8 @@ export async function loadOrCreateUserAccount(
       }
       if (resolvedGrantId) {
         updatePayload.roleGrantId = resolvedGrantId;
+      } else if (typeof data.roleGrantId === "string" && data.roleGrantId) {
+        updatePayload.roleGrantId = "";
       }
       try {
         await updateDoc(ref, updatePayload);
@@ -1407,6 +1377,10 @@ export function subscribeDiscussions(
           lastMessagePreview: String(data.lastMessagePreview ?? ""),
           pinnedMessage: parsePinnedMessage(data.pinnedMessage),
           adminsOnly: Boolean(data.adminsOnly),
+          editSettingsAdminsOnly:
+            typeof data.editSettingsAdminsOnly === "boolean"
+              ? data.editSettingsAdminsOnly
+              : true,
           createdAtLabel: String(data.createdAtLabel ?? "Recent"),
           updatedAtLabel: String(data.updatedAtLabel ?? "Recent"),
           updatedAtMs,
@@ -1443,6 +1417,8 @@ async function createDiscussionThreadDirect(input: {
     creatorCountry: clampString(input.creator.country || "Worldwide", "Worldwide", 60),
     replyCount: 0,
     lastMessagePreview: "",
+    adminsOnly: false,
+    editSettingsAdminsOnly: true,
     createdAtLabel: input.nowLabel,
     updatedAtLabel: "Just now",
     createdAt: serverTimestamp(),
@@ -2204,6 +2180,55 @@ export function subscribeRoleGrants(
   );
 }
 
+export function subscribeOwnRoleGrant(
+  email: string,
+  onGrantChange: (grant: { role: "member" | "founder"; grantId: string } | null) => void
+): () => void {
+  const cleanEmail = email.trim().toLowerCase();
+  if (!cleanEmail || BOOTSTRAP_FOUNDER_EMAILS.has(cleanEmail)) {
+    return () => {};
+  }
+  let cancelled = false;
+  let unsubSnap: (() => void) | null = null;
+
+  void emailToGrantId(cleanEmail)
+    .then((grantId) => {
+      if (cancelled) return;
+      const grantRef = doc(db, "roleGrants", grantId);
+      unsubSnap = onSnapshot(
+        grantRef,
+        (snap) => {
+          if (cancelled) return;
+          if (!snap.exists()) {
+            onGrantChange(null);
+            return;
+          }
+          const data = snap.data() as Record<string, unknown>;
+          const role =
+            data.role === "founder"
+              ? "founder"
+              : data.role === "member"
+                ? "member"
+                : null;
+          if (role) {
+            onGrantChange({ role, grantId });
+          } else {
+            onGrantChange(null);
+          }
+        },
+        () => {
+          // Ignore transient listener errors while offline or transitioning auth state
+        }
+      );
+    })
+    .catch(() => {});
+
+  return () => {
+    cancelled = true;
+    if (unsubSnap) unsubSnap();
+  };
+}
+
 async function upsertRoleGrantDirect(input: {
   grantId: string;
   cleanEmail: string;
@@ -2327,9 +2352,14 @@ export function subscribeFounderNotices(
       const items: FounderNotice[] = snapshot.docs.map((d) => {
         const data = d.data() as Record<string, unknown>;
         const ts = data.createdAt as Timestamp | undefined;
+        const updatedTs = data.updatedAt as Timestamp | undefined;
         const createdAtMs =
           ts && typeof ts.toMillis === "function" ? ts.toMillis() : Date.now();
-        const cleanImage = sanitizeEditorialUrl(
+        const updatedAtMs =
+          updatedTs && typeof updatedTs.toMillis === "function"
+            ? updatedTs.toMillis()
+            : undefined;
+        const cleanImage = sanitizeNoticeImageUrl(
           typeof data.image === "string" ? data.image : undefined
         );
         const cleanCaption =
@@ -2347,6 +2377,7 @@ export function subscribeFounderNotices(
           authorName: String(data.authorName ?? "Founder"),
           createdAtLabel: String(data.createdAtLabel ?? "Recent"),
           createdAtMs,
+          ...(updatedAtMs ? { updatedAtMs } : {}),
         };
       });
       onData(items);
@@ -2372,7 +2403,7 @@ async function createFounderNoticeDirect(input: {
   authorName: string;
   nowLabel: string;
 }): Promise<void> {
-  const cleanImage = sanitizeEditorialUrl(input.image || "");
+  const cleanImage = sanitizeNoticeImageUrl(input.image || "");
   const cleanCaption = clampString(input.imageCaption || "", "", 240);
   await setDoc(doc(db, "founderNotices", input.safeId), {
     id: input.safeId,
@@ -2404,7 +2435,7 @@ export async function createFounderNotice(input: {
     day: "numeric",
     year: "numeric",
   });
-  const cleanImage = sanitizeEditorialUrl(input.image || "");
+  const cleanImage = sanitizeNoticeImageUrl(input.image || "");
   const cleanCaption = clampString(input.imageCaption || "", "", 240);
   const payload = {
     ...input,
@@ -2426,6 +2457,62 @@ export async function createFounderNotice(input: {
     () => createFounderNoticeDirect(payload),
     undefined,
     (err) => handleFirestoreError(err, OperationType.CREATE, path)
+  );
+}
+
+async function updateFounderNoticeDirect(input: {
+  safeId: string;
+  title: string;
+  body: string;
+  priority: "standard" | "urgent";
+  image?: string;
+  imageCaption?: string;
+}): Promise<void> {
+  const cleanImage = sanitizeNoticeImageUrl(input.image || "");
+  const cleanCaption = cleanImage ? (input.imageCaption || "").trim().slice(0, 240) : "";
+  await updateDoc(doc(db, "founderNotices", input.safeId), {
+    title: clampString(input.title, "Founder Directive", 160),
+    body: clampString(input.body, "Official editorial notice.", 4000),
+    priority: input.priority === "urgent" ? "urgent" : "standard",
+    image: cleanImage,
+    imageCaption: cleanCaption,
+    updatedAt: serverTimestamp(),
+  });
+}
+
+export async function updateFounderNotice(input: {
+  noticeId: string;
+  title: string;
+  body: string;
+  priority: "standard" | "urgent";
+  image?: string;
+  imageCaption?: string;
+}): Promise<void> {
+  const safeId = input.noticeId.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 128);
+  const path = `founderNotices/${safeId}`;
+  const cleanImage = sanitizeNoticeImageUrl(input.image || "");
+  const cleanCaption = cleanImage ? (input.imageCaption || "").trim().slice(0, 240) : "";
+  const payload = {
+    safeId,
+    title: input.title,
+    body: input.body,
+    priority: input.priority,
+    image: cleanImage,
+    imageCaption: cleanCaption,
+  };
+  return executeFirestoreWriteWithSync(
+    {
+      uid: auth.currentUser?.uid ?? "",
+      operation: "updateFounderNotice",
+      path,
+      label: `Update founder directive: ${input.title.slice(0, 32)}`,
+      dedupeKey: `notice:${safeId}`,
+      mergeStrategy: "replace",
+      payload,
+    },
+    () => updateFounderNoticeDirect(payload),
+    undefined,
+    (err) => handleFirestoreError(err, OperationType.UPDATE, path)
   );
 }
 
@@ -2519,6 +2606,21 @@ function sanitizeEditorialUrl(url?: string): string {
     return clean;
   }
   return "";
+}
+
+function sanitizeNoticeImageUrl(url?: string): string {
+  const raw = (url || "").trim();
+  if (!raw) return "";
+  if (
+    raw.length <= 200_000 &&
+    /^data:image\/(jpeg|jpg|png|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(raw)
+  ) {
+    return raw;
+  }
+  if (raw.startsWith("/assets/")) {
+    return raw.slice(0, 500);
+  }
+  return sanitizeEditorialUrl(raw);
 }
 
 function sanitizeAvatarUrl(url?: string): string {
@@ -3473,6 +3575,11 @@ async function executeQueuedSyncEntry(entry: PendingSyncEntry): Promise<void> {
         p as Parameters<typeof createFounderNoticeDirect>[0]
       );
       return;
+    case "updateFounderNotice":
+      await updateFounderNoticeDirect(
+        p as Parameters<typeof updateFounderNoticeDirect>[0]
+      );
+      return;
     case "deleteFounderNotice":
       await deleteFounderNoticeDirect(String(p.noticeId || ""));
       return;
@@ -3758,7 +3865,13 @@ export async function createOrOpenPrivateChat(input: {
       id: chatId,
       kind: isDm ? "dm" : "group",
       title: clampString(computedTitle, "Private Chat", 160),
-      ...(isDm ? {} : { adminUids: [input.creator.uid], adminsOnly: false }),
+      ...(isDm
+        ? {}
+        : {
+            adminUids: [input.creator.uid],
+            adminsOnly: false,
+            editSettingsAdminsOnly: true,
+          }),
       creatorUid: input.creator.uid,
       participantUids,
       participants,
@@ -3835,6 +3948,10 @@ export function subscribePrivateDiscussions(
                 }
               : {}),
             adminsOnly: Boolean(data.adminsOnly),
+            editSettingsAdminsOnly:
+              typeof data.editSettingsAdminsOnly === "boolean"
+                ? data.editSettingsAdminsOnly
+                : true,
             participantUids: Array.isArray(data.participantUids)
               ? (data.participantUids as string[])
               : [],
@@ -4112,6 +4229,10 @@ export function subscribeChamberRooms(
               }
             : {}),
           adminsOnly: Boolean(data.adminsOnly),
+          editSettingsAdminsOnly:
+            typeof data.editSettingsAdminsOnly === "boolean"
+              ? data.editSettingsAdminsOnly
+              : true,
           ...(Array.isArray(data.participantUids)
             ? {
                 participantUids: (data.participantUids as unknown[]).filter(
@@ -4181,6 +4302,7 @@ export async function ensureDefaultChamberRoom(
       participantUids: [profile.uid],
       participants: [creatorParticipant],
       adminsOnly: false,
+      editSettingsAdminsOnly: true,
       replyCount: 0,
       lastMessagePreview: "",
       createdAtLabel: "Standing Room",
@@ -4219,6 +4341,7 @@ async function createChamberRoomDirect(input: {
     participantUids: [creator.uid],
     participants: [creatorParticipant],
     adminsOnly: false,
+    editSettingsAdminsOnly: true,
     replyCount: 0,
     lastMessagePreview: "",
     createdAtLabel: nowLabel,
@@ -5021,6 +5144,24 @@ export async function toggleRoomAdminsOnly(input: {
   try {
     await updateDoc(doc(db, collectionName, safeId), {
       adminsOnly: Boolean(input.adminsOnly),
+      updatedAtLabel: "Just now",
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `${collectionName}/${safeId}`);
+  }
+}
+
+export async function toggleRoomEditSettingsAdminsOnly(input: {
+  kind: "public" | "private" | "chamber";
+  roomId: string;
+  editSettingsAdminsOnly: boolean;
+}): Promise<void> {
+  const safeId = input.roomId.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 128);
+  const collectionName = resolveRoomCollectionName(input.kind);
+  try {
+    await updateDoc(doc(db, collectionName, safeId), {
+      editSettingsAdminsOnly: Boolean(input.editSettingsAdminsOnly),
       updatedAtLabel: "Just now",
       updatedAt: serverTimestamp(),
     });

@@ -116,6 +116,7 @@ import {
   toggleMessageStar,
   toggleRoomAdmin,
   toggleRoomAdminsOnly,
+  toggleRoomEditSettingsAdminsOnly,
   unblockUser,
   updateRoomAvatar,
   updateRoomDetails,
@@ -1569,6 +1570,7 @@ export function DiscussionsView({
   const [roomDescDraft, setRoomDescDraft] = useState("");
   const [savingRoomTitle, setSavingRoomTitle] = useState(false);
   const [togglingAdminsOnly, setTogglingAdminsOnly] = useState(false);
+  const [togglingEditSettings, setTogglingEditSettings] = useState(false);
   const [updatingAdminUid, setUpdatingAdminUid] = useState<string | null>(null);
   const [confirmRemoveMemberTarget, setConfirmRemoveMemberTarget] = useState<{
     chatId: string;
@@ -1810,7 +1812,16 @@ export function DiscussionsView({
       activeChamberRoom?.adminsOnly ||
       activeThread?.adminsOnly
   );
+  const activeEditSettingsAdminsOnly = activePrivateChat
+    ? activePrivateChat.editSettingsAdminsOnly !== false
+    : activeChamberRoom
+      ? activeChamberRoom.editSettingsAdminsOnly !== false
+      : activeThread
+        ? activeThread.editSettingsAdminsOnly !== false
+        : true;
   const canCurrentUserSend = !activeAdminsOnly || isCurrentUserAdmin;
+  const canCurrentUserEditGroupInfo =
+    isCurrentUserAdmin || !activeEditSettingsAdminsOnly;
 
   // Reset Chamber selection if user does not have Member or Founder role
   useEffect(() => {
@@ -5150,7 +5161,7 @@ export function DiscussionsView({
 
   const handleRenameCurrentRoom = async (e?: FormEvent) => {
     if (e) e.preventDefault();
-    if (!activeRoom || !roomTitleDraft.trim() || !isCurrentUserAdmin) return;
+    if (!activeRoom || !roomTitleDraft.trim() || !canCurrentUserEditGroupInfo) return;
     setSavingRoomTitle(true);
     setSettingsNotice(null);
     try {
@@ -5222,6 +5233,50 @@ export function DiscussionsView({
       );
     } finally {
       setTogglingAdminsOnly(false);
+    }
+  };
+
+  const handleToggleEditSettingsAdminsOnly = async () => {
+    if (!activeRoom || !isCurrentUserAdmin || togglingEditSettings) return;
+    setTogglingEditSettings(true);
+    setSettingsNotice(null);
+    const nextVal = !activeEditSettingsAdminsOnly;
+    try {
+      await toggleRoomEditSettingsAdminsOnly({
+        kind: activeRoom.kind,
+        roomId: activeRoom.id,
+        editSettingsAdminsOnly: nextVal,
+      });
+      if (activeRoom.kind === "private") {
+        setPrivateChats((prev) =>
+          prev.map((c) =>
+            c.id === activeRoom.id ? { ...c, editSettingsAdminsOnly: nextVal } : c
+          )
+        );
+      } else if (activeRoom.kind === "chamber") {
+        setChamberRooms((prev) =>
+          prev.map((r) =>
+            r.id === activeRoom.id ? { ...r, editSettingsAdminsOnly: nextVal } : r
+          )
+        );
+      } else if (activeRoom.kind === "public") {
+        setThreads((prev) =>
+          prev.map((t) =>
+            t.id === activeRoom.id ? { ...t, editSettingsAdminsOnly: nextVal } : t
+          )
+        );
+      }
+      setSettingsNotice(
+        nextVal
+          ? "Only Group Admins & Founders can edit group settings now."
+          : "All members can now edit group name, photo, and description."
+      );
+    } catch (err) {
+      setSettingsNotice(
+        formatDiscussionError(err, "Unable to change edit-group permissions.")
+      );
+    } finally {
+      setTogglingEditSettings(false);
     }
   };
 
@@ -5314,7 +5369,7 @@ export function DiscussionsView({
   };
 
   const handleUploadGroupAvatar = async (file: File) => {
-    if (!activeRoom || (activeRoom.kind !== "private" && activeRoom.kind !== "chamber") || !isCurrentUserAdmin) return;
+    if (!activeRoom || (activeRoom.kind !== "private" && activeRoom.kind !== "chamber") || !canCurrentUserEditGroupInfo) return;
     if (!file.type.startsWith("image/")) {
       setSettingsNotice("Please choose a PNG, JPG, or WebP picture.");
       return;
@@ -6484,35 +6539,20 @@ export function DiscussionsView({
                               role="menu"
                               className="absolute right-0 top-11 z-30 w-48 rounded-2xl bg-neutral-900 border border-neutral-700 shadow-2xl py-1.5 text-xs text-white"
                             >
-                              {singleSelectedMsg &&
-                                isMessageEditable(singleSelectedMsg) && (
-                                  <button
-                                    type="button"
-                                    role="menuitem"
-                                    onClick={() =>
-                                      handleStartEditMessage(singleSelectedMsg)
-                                    }
-                                    className="w-full text-left px-4 py-2.5 hover:bg-neutral-800 flex items-center gap-2.5 cursor-pointer font-medium"
-                                  >
-                                    <Pencil className="w-3.5 h-3.5 text-neutral-300" />
-                                    <span>Edit</span>
-                                  </button>
-                                )}
-                              {singleSelectedMsg && (
-                                <button
-                                  type="button"
-                                  role="menuitem"
-                                  onClick={() => {
-                                    const targetMsg = singleSelectedMsg;
-                                    clearSelection();
-                                    setMsgInfoTarget({ msg: targetMsg, mode: "info" });
-                                  }}
-                                  className="w-full text-left px-4 py-2.5 hover:bg-neutral-800 flex items-center gap-2.5 cursor-pointer"
-                                >
-                                  <CheckCheck className="w-3.5 h-3.5 text-sky-400" />
-                                  <span>Message info</span>
-                                </button>
-                              )}
+                                {singleSelectedMsg &&
+                                  isMessageEditable(singleSelectedMsg) && (
+                                    <button
+                                      type="button"
+                                      role="menuitem"
+                                      onClick={() =>
+                                        handleStartEditMessage(singleSelectedMsg)
+                                      }
+                                      className="w-full text-left px-4 py-2.5 hover:bg-neutral-800 flex items-center gap-2.5 cursor-pointer font-medium"
+                                    >
+                                      <Pencil className="w-3.5 h-3.5 text-neutral-300" />
+                                      <span>Edit</span>
+                                    </button>
+                                  )}
                               {!selectedMessages.some(
                                 (m) =>
                                   m.viewOnce ||
@@ -10954,7 +10994,7 @@ export function DiscussionsView({
                           className="absolute bottom-1 right-1 w-4 h-4 rounded-full bg-white border-2 border-neutral-950"
                         />
                       )}
-                      {!activeHeaderInfo.isDm && isCurrentUserAdmin && (
+                      {!activeHeaderInfo.isDm && canCurrentUserEditGroupInfo && (
                         <button
                           type="button"
                           disabled={uploadingGroupAvatar}
@@ -11011,7 +11051,7 @@ export function DiscussionsView({
                         <h3 className="font-display text-lg sm:text-xl font-bold text-white tracking-tight">
                           {activeHeaderInfo.title}
                         </h3>
-                        {!activeHeaderInfo.isDm && isCurrentUserAdmin && (
+                        {!activeHeaderInfo.isDm && canCurrentUserEditGroupInfo && (
                           <button
                             type="button"
                             onClick={() => {
@@ -11099,7 +11139,7 @@ export function DiscussionsView({
                                       {descExpanded ? "Read less" : "Read more"}
                                     </button>
                                   )}
-                                  {isCurrentUserAdmin && (
+                                  {canCurrentUserEditGroupInfo && (
                                     <button
                                       type="button"
                                       onClick={() => setIsEditingDescription(true)}
@@ -11113,7 +11153,7 @@ export function DiscussionsView({
                                   )}
                                 </div>
                               </div>
-                            ) : isCurrentUserAdmin ? (
+                            ) : canCurrentUserEditGroupInfo ? (
                               <button
                                 type="button"
                                 onClick={() => setIsEditingDescription(true)}
@@ -12839,12 +12879,35 @@ export function DiscussionsView({
                             Edit Group Settings
                           </p>
                           <p className="text-[11px] text-neutral-400 mt-0.5">
-                            Who can change subject name, photo, and description.
+                            {activeEditSettingsAdminsOnly
+                              ? "Only Group Admins & Founders can change subject name, photo, and description."
+                              : "All members can change subject name, photo, and description."}
                           </p>
                         </div>
-                        <span className="px-2.5 py-1 rounded-full bg-neutral-900 border border-neutral-800 text-[11px] text-neutral-300 font-medium shrink-0">
-                          Only Admins
-                        </span>
+                        {isCurrentUserAdmin ? (
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={activeEditSettingsAdminsOnly}
+                            disabled={togglingEditSettings}
+                            onClick={() => void handleToggleEditSettingsAdminsOnly()}
+                            className={`px-3 py-1.5 rounded-full text-[11px] font-semibold border transition-colors cursor-pointer shrink-0 disabled:opacity-50 whitespace-nowrap ${
+                              activeEditSettingsAdminsOnly
+                                ? "bg-white text-black border-white"
+                                : "bg-neutral-900 text-neutral-200 border-neutral-700 hover:border-white"
+                            }`}
+                          >
+                            {togglingEditSettings
+                              ? "Updating..."
+                              : activeEditSettingsAdminsOnly
+                                ? "Only Admins"
+                                : "All Members"}
+                          </button>
+                        ) : (
+                          <span className="px-2.5 py-1 rounded-full bg-neutral-900 border border-neutral-800 text-[11px] text-neutral-300 font-medium shrink-0">
+                            {activeEditSettingsAdminsOnly ? "Only Admins" : "All Members"}
+                          </span>
+                        )}
                       </div>
                     </div>
                   )}
