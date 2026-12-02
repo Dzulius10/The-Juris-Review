@@ -21,6 +21,7 @@ export type AppNavTab =
   | "discussions"
   | "calls"
   | "channels"
+  | "about"
   | "founder"
   | "users"
   | "account";
@@ -76,8 +77,14 @@ export function TopBar({
     { id: "discussions", label: "Discussions" },
     { id: "calls", label: "Calls" },
     { id: "channels", label: "Channels" },
-    ...(profile?.role === "founder"
-      ? [{ id: "founder" as AppNavTab, label: "Founder Desk" }]
+    { id: "about", label: "About" },
+    ...(profile?.role === "founder" || profile?.role === "member"
+      ? [
+          {
+            id: "founder" as AppNavTab,
+            label: profile?.role === "founder" ? "Founder Desk" : "Member Desk",
+          },
+        ]
       : []),
   ];
 
@@ -99,7 +106,7 @@ export function TopBar({
         <button
           type="button"
           onClick={() => handleSelect("issue")}
-          className="flex items-center gap-2 font-display text-[15px] sm:text-xl font-semibold tracking-tight text-white whitespace-nowrap flex-1 lg:flex-initial min-w-0 cursor-pointer hover:opacity-85 active:scale-[0.98] transition-all min-h-[44px] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-white"
+          className="flex items-center gap-2 font-display text-[15px] sm:text-xl font-semibold tracking-tight text-white whitespace-nowrap flex-1 xl:flex-initial min-w-0 cursor-pointer hover:opacity-85 active:scale-[0.98] transition-all min-h-[44px] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-white"
         >
           <img
             src={tjrLogoUrl}
@@ -110,10 +117,10 @@ export function TopBar({
           <span className="truncate">The Juris Review</span>
         </button>
 
-        {/* Laptop & Desktop Primary Navigation */}
+        {/* Desktop Primary Navigation */}
         <nav
           aria-label="Primary journal navigation"
-          className="hidden lg:flex items-center gap-3 xl:gap-5 text-xs xl:text-[13px] font-medium text-neutral-400"
+          className="hidden xl:flex items-center gap-3 2xl:gap-4 text-xs 2xl:text-[13px] font-medium text-neutral-400"
         >
           {navItems.map((item) => {
             const isActive = !isReading && activeTab === item.id;
@@ -231,7 +238,7 @@ export function TopBar({
             onClick={() => setMobileMenuOpen((prev) => !prev)}
             aria-expanded={mobileMenuOpen}
             aria-label={mobileMenuOpen ? "Close navigation menu" : "Open navigation menu"}
-            className="lg:hidden min-w-[40px] min-h-[40px] inline-flex items-center justify-center rounded-full border border-neutral-700 bg-black text-white hover:bg-neutral-900 active:scale-[0.96] transition-all cursor-pointer shrink-0"
+            className="xl:hidden min-w-[44px] min-h-[44px] inline-flex items-center justify-center rounded-full border border-neutral-700 bg-black text-white hover:bg-neutral-900 active:scale-[0.96] transition-all cursor-pointer shrink-0"
           >
             {mobileMenuOpen ? (
               <X className="w-4 h-4" />
@@ -244,7 +251,7 @@ export function TopBar({
 
       {/* Responsive Tablet & Phone Navigation Drawer */}
       {mobileMenuOpen && (
-        <div className="lg:hidden border-t border-neutral-800 bg-black/98 backdrop-blur-md px-4 sm:px-6 py-4 space-y-3 max-h-[80vh] overflow-y-auto">
+        <div className="xl:hidden border-t border-neutral-800 bg-black/98 backdrop-blur-md px-4 sm:px-6 py-4 space-y-3 max-h-[80vh] overflow-y-auto">
           <nav
             aria-label="Mobile and tablet navigation"
             className="grid grid-cols-2 sm:grid-cols-3 gap-2"

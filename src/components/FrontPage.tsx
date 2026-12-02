@@ -11,15 +11,14 @@ import {
   Crown,
   FileText,
   Forward,
+  Info,
   Layers,
   ListPlus,
   Megaphone,
-  MessageSquareText,
   PenTool,
   Plus,
   RefreshCw,
   Search,
-  Sparkles,
   ThumbsUp,
   Trash2,
   X,
@@ -413,10 +412,10 @@ export function FrontPage({
 
   return (
     <div className="w-full min-w-0 max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8 py-5 sm:py-8 space-y-6 sm:space-y-8 overflow-x-hidden">
-      {/* Editorial Publication Header */}
-      <section className="pb-6 border-b border-neutral-200 dark:border-neutral-800 flex flex-col lg:flex-row lg:items-end justify-between gap-5 min-w-0">
-        <div className="space-y-2.5 max-w-2xl min-w-0 w-full">
-          <div className="flex flex-wrap items-center gap-2 text-[11px] sm:text-xs font-mono uppercase tracking-wider text-neutral-500 dark:text-neutral-400">
+      {/* Streamlined Editorial Publication Header */}
+      <section className="pb-5 border-b border-neutral-800 flex flex-col lg:flex-row lg:items-end justify-between gap-4 min-w-0">
+        <div className="space-y-2 max-w-2xl min-w-0 w-full">
+          <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono uppercase tracking-[0.16em] text-neutral-400">
             {activeTab !== "issue" && (
               <button
                 type="button"
@@ -430,78 +429,44 @@ export function FrontPage({
             )}
             <span>The Juris Review</span>
             <span aria-hidden="true">·</span>
-            <span>Essays, Discussion &amp; AI</span>
+            <span>Legal Journal &amp; Counsel</span>
           </div>
 
-          <h1 className="font-display text-2xl sm:text-4xl lg:text-[2.65rem] font-semibold tracking-tight text-black dark:text-white leading-[1.12] text-balance break-words">
+          <h1 className="font-display text-2xl sm:text-4xl lg:text-[2.5rem] font-semibold tracking-tight text-white leading-[1.12] text-balance break-words">
             {sectionHeading}
           </h1>
 
-          <p className="text-sm sm:text-base text-neutral-600 dark:text-neutral-400 leading-relaxed break-words">
-            Open for everyone to read thoughtful essays, debate ideas with peers,
-            and ask AI questions — featuring Guest Writers’ Monday, Opinion Corner,
-            and commentary tools.
+          <p className="text-xs sm:text-sm text-neutral-300 font-serif italic leading-relaxed break-words">
+            Where the conversation becomes literature. | Dissecting the law, one publication at a time. | An annex of The Learned Conversation
           </p>
         </div>
 
-        <div className="w-full lg:w-auto flex flex-col sm:flex-row lg:flex-col xl:flex-row items-start sm:items-center lg:items-end xl:items-center gap-3 min-w-0 lg:shrink-0">
-          <div className="flex flex-wrap items-center gap-2">
-            {onOpenPublishEssay && (
-              <button
-                type="button"
-                onClick={() => {
-                  if (!profile) {
-                    onOpenAuth("signup");
-                  } else {
-                    onOpenPublishEssay();
-                  }
-                }}
-                aria-label={isFounder ? "Publish Essay" : "Post Essay"}
-                title={isFounder ? "Publish Essay" : "Post Essay"}
-                className="w-10 h-10 rounded-full border border-neutral-700 bg-neutral-900 text-white hover:border-white active:scale-[0.98] inline-flex items-center justify-center cursor-pointer transition-all shrink-0"
-              >
-                <PenTool className="w-4 h-4" />
-              </button>
-            )}
+        <div className="w-full lg:w-auto flex flex-wrap items-center gap-2.5 min-w-0 lg:shrink-0">
+          <button
+            type="button"
+            onClick={() => onSelectTab("about")}
+            className="min-h-[42px] px-4 py-2 rounded-full border border-neutral-700 bg-neutral-950 text-white text-xs font-medium inline-flex items-center gap-1.5 hover:border-white active:scale-[0.98] cursor-pointer transition-all shrink-0 whitespace-nowrap"
+          >
+            <Info className="w-4 h-4 shrink-0" />
+            <span>About &amp; Guide</span>
+          </button>
+
+          {onOpenPublishEssay && (
             <button
               type="button"
-              onClick={onSyncFeed}
-              disabled={isSyncingFeed}
-              aria-label="Sync Latest Essays"
-              title="Sync Latest Essays"
-              className="w-10 h-10 rounded-full border border-neutral-700 bg-neutral-900 text-white hover:border-white active:scale-[0.98] inline-flex items-center justify-center cursor-pointer disabled:opacity-50 transition-all shrink-0"
+              onClick={() => {
+                if (!profile) {
+                  onOpenAuth("signup");
+                } else {
+                  onOpenPublishEssay();
+                }
+              }}
+              className="min-h-[42px] px-4 py-2 rounded-full bg-white text-black text-xs font-semibold inline-flex items-center gap-1.5 hover:opacity-85 active:scale-[0.98] cursor-pointer transition-all shadow-md shrink-0 whitespace-nowrap"
             >
-              <RefreshCw className={`w-4 h-4 ${isSyncingFeed ? "animate-spin" : ""}`} />
+              <PenTool className="w-4 h-4 shrink-0" />
+              <span>{isFounder ? "Publish Essay" : "Post Essay"}</span>
             </button>
-            {onOpenSummarizer && (
-              <button
-                type="button"
-                onClick={onOpenSummarizer}
-                aria-label="Summarize Text"
-                title="Summarize Text"
-                className="w-10 h-10 rounded-full border border-neutral-700 bg-neutral-900 text-white hover:border-white active:scale-[0.98] inline-flex items-center justify-center cursor-pointer transition-all shrink-0"
-              >
-                <Sparkles className="w-4 h-4" />
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() => onSelectTab("flashcards")}
-              aria-label="Study Flashcards"
-              title="Study Flashcards"
-              className="w-10 h-10 rounded-full border border-neutral-700 bg-neutral-900 text-white hover:border-white active:scale-[0.98] inline-flex items-center justify-center cursor-pointer transition-all shrink-0"
-            >
-              <Layers className="w-4 h-4" />
-            </button>
-            <button
-              type="button"
-              onClick={() => onSelectTab("ask")}
-              className="min-h-[40px] px-4 py-2 rounded-full bg-white text-black text-xs font-semibold inline-flex items-center gap-1.5 hover:opacity-85 active:scale-[0.98] cursor-pointer transition-all shadow-md shrink-0 whitespace-nowrap"
-            >
-              <MessageSquareText className="w-4 h-4 shrink-0" />
-              <span>Ask AI</span>
-            </button>
-          </div>
+          )}
         </div>
       </section>
 
@@ -568,27 +533,27 @@ export function FrontPage({
 
       {/* Latest Founder Bulletin for Signed-in Readers, Members, and Founders */}
       {profile && founderNotices.length > 0 && activeTab === "issue" && (
-        <section className="p-4 sm:p-5 rounded-xl border border-black dark:border-white bg-neutral-50 dark:bg-neutral-950 space-y-3">
+        <section className="p-4 sm:p-5 rounded-xl border border-neutral-700 bg-neutral-950 space-y-3">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div className="flex items-start gap-3 min-w-0">
-              <div className="w-8 h-8 rounded-full bg-black text-white dark:bg-white dark:text-black flex items-center justify-center shrink-0 mt-0.5">
+              <div className="w-8 h-8 rounded-full bg-white text-black flex items-center justify-center shrink-0 mt-0.5">
                 <Megaphone className="w-4 h-4" />
               </div>
               <div className="space-y-0.5 min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-[10px] font-mono uppercase tracking-wider font-semibold text-neutral-500 dark:text-neutral-400">
+                  <span className="text-[10px] font-mono uppercase tracking-wider font-semibold text-neutral-400">
                     Founder Directive · {founderNotices[0].createdAtLabel}
                   </span>
                   {founderNotices[0].priority === "urgent" && (
-                    <span className="px-2 py-0.5 rounded-full bg-black text-white dark:bg-white dark:text-black text-[10px] font-mono uppercase font-semibold">
+                    <span className="px-2 py-0.5 rounded-full bg-white text-black text-[10px] font-mono uppercase font-semibold">
                       Priority
                     </span>
                   )}
                 </div>
-                <p className="text-sm font-semibold text-black dark:text-white">
+                <p className="text-sm font-semibold text-white">
                   {founderNotices[0].title}
                 </p>
-                <p className="text-xs text-neutral-600 dark:text-neutral-400 line-clamp-2">
+                <p className="text-xs text-neutral-400 line-clamp-2">
                   {founderNotices[0].body}
                 </p>
               </div>
@@ -601,7 +566,7 @@ export function FrontPage({
                   onClick={() => onSelectTab("founder")}
                   aria-label="Edit Directive in Founder Desk"
                   title="Edit Directive"
-                  className="min-h-[38px] px-3.5 py-1.5 rounded-full border border-neutral-300 dark:border-neutral-700 text-black dark:text-white text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer hover:border-black dark:hover:border-white"
+                  className="min-h-[38px] px-3.5 py-1.5 rounded-full border border-neutral-700 text-white text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer hover:border-white"
                 >
                   <PenTool className="w-3.5 h-3.5" />
                   <span>Edit Directive</span>
@@ -611,7 +576,7 @@ export function FrontPage({
                   onClick={() => onSelectTab("founder")}
                   aria-label="Open Founder Desk"
                   title="Founder Desk"
-                  className="min-h-[38px] px-3.5 py-1.5 rounded-full bg-black text-white dark:bg-white dark:text-black text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer hover:opacity-85"
+                  className="min-h-[38px] px-3.5 py-1.5 rounded-full bg-white text-black text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer hover:opacity-85"
                 >
                   <Crown className="w-3.5 h-3.5" />
                   <span>Founder Desk</span>
@@ -623,7 +588,7 @@ export function FrontPage({
           {founderNotices[0].image &&
             brokenNoticeImageKey !== `${founderNotices[0].id}:${founderNotices[0].image}` && (
               <figure className="space-y-1.5">
-                <div className="rounded-lg border border-neutral-200 dark:border-neutral-800 bg-black/50 overflow-hidden">
+                <div className="rounded-lg border border-neutral-800 bg-black/50 overflow-hidden">
                   <img
                     src={founderNotices[0].image}
                     alt={founderNotices[0].imageCaption || founderNotices[0].title}
@@ -637,7 +602,7 @@ export function FrontPage({
                   />
                 </div>
                 {founderNotices[0].imageCaption && (
-                  <figcaption className="text-[11px] text-neutral-500 dark:text-neutral-400 italic">
+                  <figcaption className="text-[11px] text-neutral-400 italic">
                     {founderNotices[0].imageCaption}
                   </figcaption>
                 )}
@@ -647,7 +612,7 @@ export function FrontPage({
           {founderNotices[0].image &&
             brokenNoticeImageKey === `${founderNotices[0].id}:${founderNotices[0].image}` &&
             profile.role === "founder" && (
-              <p className="text-[11px] text-neutral-500 dark:text-neutral-400 italic">
+              <p className="text-[11px] text-neutral-400 italic">
                 Directive picture unavailable — open Founder Desk and click Edit to re-upload a permanent picture.
               </p>
             )}
@@ -656,13 +621,13 @@ export function FrontPage({
 
       {/* Explainer Strip when inside "My Readings" */}
       {activeTab === "custom" && (
-        <section className="p-5 sm:p-6 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-950 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <section className="p-5 sm:p-6 rounded-xl border border-neutral-800 bg-neutral-950 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="space-y-1 max-w-2xl">
-            <h2 className="font-display text-lg sm:text-xl font-semibold text-black dark:text-white">
+            <h2 className="font-display text-lg sm:text-xl font-semibold text-white">
               Your Personal Study Shelf
             </h2>
-            <p className="text-xs sm:text-sm text-neutral-600 dark:text-neutral-400 leading-relaxed">
-              Use <span className="font-semibold text-black dark:text-white">Add Case / Note</span>{" "}
+            <p className="text-xs sm:text-sm text-neutral-400 leading-relaxed">
+              Use <span className="font-semibold text-white">Add Case / Note</span>{" "}
               to paste any court judgment, statute excerpt, or lecture handout (or upload{" "}
               <span className="font-mono">.txt/.md</span>). Your pasted notes open in the TJR
               reader with AI passage explanations, IRAC briefs, quizzes, and watermarked printing.
@@ -671,7 +636,7 @@ export function FrontPage({
           <button
             type="button"
             onClick={onOpenImport}
-            className="px-4 py-2.5 rounded-full bg-black text-white dark:bg-white dark:text-black text-xs font-medium inline-flex items-center gap-1.5 hover:opacity-85 cursor-pointer shrink-0 self-start sm:self-auto"
+            className="min-h-[40px] px-4 py-2 rounded-full bg-white text-black text-xs font-semibold inline-flex items-center gap-1.5 hover:opacity-85 cursor-pointer shrink-0 self-start sm:self-auto"
           >
             <Plus className="w-3.5 h-3.5" />
             <span>Add Case / Note</span>
@@ -682,9 +647,9 @@ export function FrontPage({
       {/* Search & Desk / Subject Filter Toolbar */}
       <section
         id="shelf-content-anchor"
-        className="flex flex-col md:flex-row md:items-center justify-between gap-4 min-w-0 w-full"
+        className="flex flex-col lg:flex-row lg:items-center justify-between gap-3.5 min-w-0 w-full"
       >
-        <div className="flex flex-nowrap overflow-x-auto sm:flex-wrap items-center gap-2 pb-1 sm:pb-0 min-w-0 w-full md:flex-1">
+        <div className="-mx-4 px-4 sm:mx-0 sm:px-0 flex flex-nowrap overflow-x-auto lg:flex-wrap items-center gap-2 pb-1 lg:pb-0 min-w-0 lg:flex-1">
           {(activeTab === "issue" || activeTab === "columns") &&
             EDITORIAL_DESKS.map((desk) => {
               const active = selectedDesk === desk.column;
@@ -693,10 +658,10 @@ export function FrontPage({
                   key={desk.column}
                   type="button"
                   onClick={() => setSelectedDesk(desk.column)}
-                  className={`min-h-[38px] px-3.5 py-1.5 text-xs font-medium rounded-full border transition-all active:scale-[0.97] cursor-pointer tabular-nums whitespace-nowrap shrink-0 ${
+                  className={`min-h-[40px] px-3.5 py-2 text-xs font-medium rounded-full border transition-all active:scale-[0.97] cursor-pointer tabular-nums whitespace-nowrap shrink-0 ${
                     active
                       ? "bg-white text-black border-white font-semibold"
-                      : "bg-black border-neutral-800 text-neutral-300 hover:border-white"
+                      : "bg-neutral-950 border-neutral-800 text-neutral-300 hover:border-white hover:text-white"
                   }`}
                 >
                   {desk.label} ({deskCounts[desk.column] ?? 0})
@@ -712,10 +677,10 @@ export function FrontPage({
                   key={subject}
                   type="button"
                   onClick={() => setSubjectFilter(subject)}
-                  className={`min-h-[38px] px-3.5 py-1.5 text-xs font-medium rounded-full border transition-all active:scale-[0.97] cursor-pointer whitespace-nowrap shrink-0 ${
+                  className={`min-h-[40px] px-3.5 py-2 text-xs font-medium rounded-full border transition-all active:scale-[0.97] cursor-pointer whitespace-nowrap shrink-0 ${
                     active
                       ? "bg-white text-black border-white font-semibold"
-                      : "bg-black border-neutral-800 text-neutral-300 hover:border-white"
+                      : "bg-neutral-950 border-neutral-800 text-neutral-300 hover:border-white hover:text-white"
                   }`}
                 >
                   {subject}
@@ -728,10 +693,10 @@ export function FrontPage({
               <button
                 type="button"
                 onClick={() => setReadingListSubTab("saved")}
-                className={`min-h-[38px] px-4 py-1.5 text-xs font-medium rounded-full border cursor-pointer tabular-nums whitespace-nowrap shrink-0 transition-all ${
+                className={`min-h-[40px] px-4 py-2 text-xs font-medium rounded-full border cursor-pointer tabular-nums whitespace-nowrap shrink-0 transition-all ${
                   readingListSubTab === "saved"
                     ? "bg-white text-black border-white font-semibold"
-                    : "bg-black border-neutral-800 text-neutral-300 hover:border-white"
+                    : "bg-neutral-950 border-neutral-800 text-neutral-300 hover:border-white hover:text-white"
                 }`}
               >
                 Saved ({bookmarkedIds.length})
@@ -739,10 +704,10 @@ export function FrontPage({
               <button
                 type="button"
                 onClick={() => setReadingListSubTab("endorsed")}
-                className={`min-h-[38px] px-4 py-1.5 text-xs font-medium rounded-full border cursor-pointer tabular-nums whitespace-nowrap shrink-0 transition-all ${
+                className={`min-h-[40px] px-4 py-2 text-xs font-medium rounded-full border cursor-pointer tabular-nums whitespace-nowrap shrink-0 transition-all ${
                   readingListSubTab === "endorsed"
                     ? "bg-white text-black border-white font-semibold"
-                    : "bg-black border-neutral-800 text-neutral-300 hover:border-white"
+                    : "bg-neutral-950 border-neutral-800 text-neutral-300 hover:border-white hover:text-white"
                 }`}
               >
                 Endorsed ({endorsedIds.length})
@@ -750,10 +715,10 @@ export function FrontPage({
               <button
                 type="button"
                 onClick={() => setReadingListSubTab("queued")}
-                className={`min-h-[38px] px-4 py-1.5 text-xs font-medium rounded-full border cursor-pointer tabular-nums whitespace-nowrap shrink-0 transition-all ${
+                className={`min-h-[40px] px-4 py-2 text-xs font-medium rounded-full border cursor-pointer tabular-nums whitespace-nowrap shrink-0 transition-all ${
                   readingListSubTab === "queued"
                     ? "bg-white text-black border-white font-semibold"
-                    : "bg-black border-neutral-800 text-neutral-300 hover:border-white"
+                    : "bg-neutral-950 border-neutral-800 text-neutral-300 hover:border-white hover:text-white"
                 }`}
               >
                 Reading Queue ({queuedIds.length})
@@ -761,10 +726,10 @@ export function FrontPage({
               <button
                 type="button"
                 onClick={() => setReadingListSubTab("notes")}
-                className={`min-h-[38px] px-4 py-1.5 text-xs font-medium rounded-full border cursor-pointer tabular-nums whitespace-nowrap shrink-0 transition-all ${
+                className={`min-h-[40px] px-4 py-2 text-xs font-medium rounded-full border cursor-pointer tabular-nums whitespace-nowrap shrink-0 transition-all ${
                   readingListSubTab === "notes"
                     ? "bg-white text-black border-white font-semibold"
-                    : "bg-black border-neutral-800 text-neutral-300 hover:border-white"
+                    : "bg-neutral-950 border-neutral-800 text-neutral-300 hover:border-white hover:text-white"
                 }`}
               >
                 Notes ({marginNotes.length})
@@ -773,10 +738,11 @@ export function FrontPage({
           )}
         </div>
 
-        <div className="relative w-full md:w-96 min-w-0 shrink-0">
-          <label htmlFor="editorial-search" className="sr-only">
-            Search articles, custom notes, or flashcards by title or content
-          </label>
+        <div className="flex items-center gap-2 w-full lg:w-[24rem] min-w-0 shrink-0">
+          <div className="relative flex-1 min-w-0">
+            <label htmlFor="editorial-search" className="sr-only">
+              Search articles, custom notes, or flashcards by title or content
+            </label>
           <Search
             className="w-4 h-4 text-neutral-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
             strokeWidth={1.75}
@@ -892,6 +858,22 @@ export function FrontPage({
               )}
             </div>
           )}
+          </div>
+
+          <button
+            type="button"
+            onClick={onSyncFeed}
+            disabled={isSyncingFeed}
+            aria-label="Sync Latest Essays"
+            title={
+              feedSyncedCount !== null
+                ? `Synced ${feedSyncedCount} essays — click to refresh`
+                : "Refresh Latest Essays"
+            }
+            className="min-w-[42px] min-h-[42px] rounded-full border border-neutral-800 bg-neutral-950 text-neutral-200 hover:border-white hover:text-white active:scale-[0.97] inline-flex items-center justify-center cursor-pointer disabled:opacity-50 transition-all shrink-0"
+          >
+            <RefreshCw className={`w-4 h-4 ${isSyncingFeed ? "animate-spin" : ""}`} />
+          </button>
         </div>
       </section>
 
@@ -1148,17 +1130,17 @@ export function FrontPage({
         </section>
       ) : activeTab === "bookmarks" && readingListSubTab === "notes" && !isSearching ? (
         marginNotes.length === 0 ? (
-          <section className="py-14 px-6 border border-neutral-200 dark:border-neutral-800 rounded-xl bg-neutral-50 dark:bg-neutral-950 text-center space-y-3">
-            <h2 className="font-display text-2xl font-semibold text-black dark:text-white">
+          <section className="py-14 px-6 border border-neutral-800 rounded-2xl bg-neutral-950 text-center space-y-3">
+            <h2 className="font-display text-2xl font-semibold text-white">
               No margin notes saved yet
             </h2>
-            <p className="text-sm text-neutral-600 dark:text-neutral-400 max-w-md mx-auto leading-relaxed">
+            <p className="text-sm text-neutral-400 max-w-md mx-auto leading-relaxed">
               Highlight any passage or save an AI summary note while reading an essay to build your study notes shelf here.
             </p>
             <button
               type="button"
               onClick={() => onSelectTab("issue")}
-              className="px-5 py-2 text-xs font-semibold rounded-full bg-white text-black cursor-pointer hover:opacity-85"
+              className="min-h-[40px] px-5 py-2 text-xs font-semibold rounded-full bg-white text-black cursor-pointer hover:opacity-85"
             >
               Browse Essays
             </button>
@@ -1239,8 +1221,8 @@ export function FrontPage({
           </section>
         )
       ) : isSearching && (searchScope === "notes" || searchScope === "flashcards") ? null : filteredArticles.length === 0 ? (
-        <section className="py-14 px-6 border border-neutral-200 dark:border-neutral-800 rounded-xl bg-neutral-50 dark:bg-neutral-950 text-center space-y-3">
-          <h2 className="font-display text-2xl font-semibold text-black dark:text-white">
+        <section className="py-14 px-6 border border-neutral-800 rounded-2xl bg-neutral-950 text-center space-y-3">
+          <h2 className="font-display text-2xl font-semibold text-white">
             {activeTab === "custom"
               ? "No personal readings added yet"
               : activeTab === "bookmarks"
@@ -1251,7 +1233,7 @@ export function FrontPage({
                     : "Your reading shelf is empty"
                 : "No essays match this filter"}
           </h2>
-          <p className="text-sm text-neutral-600 dark:text-neutral-400 max-w-md mx-auto leading-relaxed">
+          <p className="text-sm text-neutral-400 max-w-md mx-auto leading-relaxed">
             {activeTab === "custom"
               ? "Paste a case judgment, statutory extract, or class outline to read and study it with TJR AI tools."
               : activeTab === "bookmarks"
@@ -1266,39 +1248,39 @@ export function FrontPage({
             <button
               type="button"
               onClick={onOpenImport}
-              className="px-5 py-2 text-xs font-medium rounded-full bg-black text-white dark:bg-white dark:text-black cursor-pointer"
+              className="min-h-[40px] px-5 py-2 text-xs font-semibold rounded-full bg-white text-black cursor-pointer hover:opacity-85"
             >
               Add Case / Note
             </button>
           )}
         </section>
       ) : (
-        <div className="space-y-10">
-          {/* Featured Lead Story (Full-Color Cover + Editorial Summary) */}
+        <div className="space-y-8 sm:space-y-10">
+          {/* Featured Lead Story */}
           {leadArticle && (
             <motion.article
               initial={{ opacity: 0, y: 10 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.2 }}
-              className="grid grid-cols-1 lg:grid-cols-12 rounded-xl overflow-hidden border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-black"
+              className="grid grid-cols-1 lg:grid-cols-12 rounded-2xl overflow-hidden border border-neutral-800 bg-neutral-950/90 hover:border-neutral-700 transition-colors"
             >
               <button
                 type="button"
                 onClick={() => onOpenArticle(leadArticle.id)}
-                className="lg:col-span-7 overflow-hidden bg-neutral-100 dark:bg-neutral-900 cursor-pointer block text-left"
+                className="lg:col-span-7 overflow-hidden bg-neutral-900 cursor-pointer block text-left aspect-[16/10] lg:aspect-auto lg:min-h-[350px]"
               >
                 <EditorialImage
                   src={leadArticle.image ?? tjrLogoUrl}
                   alt={leadArticle.imageCaption ?? leadArticle.title}
                   title={leadArticle.title}
-                  className="w-full h-64 sm:h-80 lg:h-full max-h-[420px] object-cover hover:scale-[1.015] transition-transform duration-300"
+                  className="w-full h-full object-cover hover:scale-[1.015] transition-transform duration-300"
                 />
               </button>
 
-              <div className="lg:col-span-5 p-6 sm:p-8 flex flex-col justify-between gap-5">
+              <div className="lg:col-span-5 p-5 sm:p-7 lg:p-8 flex flex-col justify-between gap-5">
                 <div className="space-y-3">
-                  <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono uppercase tracking-wider text-neutral-500 dark:text-neutral-400">
-                    <span className="font-semibold text-black dark:text-white">
+                  <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono uppercase tracking-[0.14em] text-neutral-400">
+                    <span className="font-semibold text-white">
                       Lead Essay · {leadArticle.column ?? leadArticle.subject}
                     </span>
                     <span aria-hidden="true">·</span>
@@ -1306,34 +1288,34 @@ export function FrontPage({
                     {(leadArticle.video || (leadArticle.mediaVideos?.length ?? 0) > 0) && (
                       <>
                         <span aria-hidden="true">·</span>
-                        <span className="text-black dark:text-white font-semibold">Video</span>
+                        <span className="text-white font-semibold">Video</span>
                       </>
                     )}
                   </div>
 
                   <h2
                     onClick={() => onOpenArticle(leadArticle.id)}
-                    className="font-display text-2xl sm:text-3xl font-semibold text-black dark:text-white leading-tight cursor-pointer hover:opacity-75 transition-opacity text-balance"
+                    className="font-display text-2xl sm:text-3xl font-semibold text-white leading-[1.15] cursor-pointer hover:opacity-80 transition-opacity text-balance"
                   >
                     {leadArticle.title}
                   </h2>
 
-                  <p className="text-sm text-neutral-600 dark:text-neutral-400 leading-relaxed line-clamp-4">
+                  <p className="text-sm text-neutral-300 leading-relaxed line-clamp-3 sm:line-clamp-4">
                     {leadArticle.abstract}
                   </p>
 
-                  <p className="text-xs text-neutral-500 dark:text-neutral-400">
+                  <p className="text-xs text-neutral-400">
                     By{" "}
                     {onOpenAuthorProfile ? (
                       <button
                         type="button"
                         onClick={() => onOpenAuthorProfile(leadArticle.author, leadArticle)}
-                        className="font-medium text-black dark:text-white underline-offset-2 hover:underline cursor-pointer"
+                        className="font-medium text-white underline-offset-2 hover:underline cursor-pointer"
                       >
                         {leadArticle.author}
                       </button>
                     ) : (
-                      <span className="font-medium text-black dark:text-white">
+                      <span className="font-medium text-white">
                         {leadArticle.author}
                       </span>
                     )}{" "}
@@ -1348,7 +1330,7 @@ export function FrontPage({
                   </p>
                 </div>
 
-                <div className="pt-4 border-t border-neutral-100 dark:border-neutral-900 flex items-center justify-between gap-2 w-full">
+                <div className="pt-4 border-t border-neutral-900 flex items-center justify-between gap-2 w-full">
                   <div className="flex items-center gap-1.5 shrink-0">
                     <button
                       type="button"
@@ -1364,10 +1346,10 @@ export function FrontPage({
                           ? "Endorsed"
                           : "Endorse"
                       }
-                      className={`min-w-[38px] min-h-[38px] p-2 rounded-full border cursor-pointer active:scale-[0.95] transition-all inline-flex items-center justify-center shrink-0 ${
+                      className={`min-w-[40px] min-h-[40px] p-2 rounded-full border cursor-pointer active:scale-[0.95] transition-all inline-flex items-center justify-center shrink-0 ${
                         endorsedIds.includes(leadArticle.id)
                           ? "bg-white text-black border-white"
-                          : "border-neutral-800 text-neutral-300 hover:border-white hover:text-white"
+                          : "border-neutral-800 bg-black text-neutral-300 hover:border-white hover:text-white"
                       }`}
                     >
                       <ThumbsUp className="w-3.5 h-3.5 shrink-0" />
@@ -1387,10 +1369,10 @@ export function FrontPage({
                           ? "Saved"
                           : "Save"
                       }
-                      className={`min-w-[38px] min-h-[38px] p-2 rounded-full border cursor-pointer active:scale-[0.95] transition-all inline-flex items-center justify-center shrink-0 ${
+                      className={`min-w-[40px] min-h-[40px] p-2 rounded-full border cursor-pointer active:scale-[0.95] transition-all inline-flex items-center justify-center shrink-0 ${
                         bookmarkedIds.includes(leadArticle.id)
                           ? "bg-white text-black border-white"
-                          : "border-neutral-800 text-neutral-300 hover:border-white hover:text-white"
+                          : "border-neutral-800 bg-black text-neutral-300 hover:border-white hover:text-white"
                       }`}
                     >
                       <Bookmark className="w-3.5 h-3.5 shrink-0" />
@@ -1411,10 +1393,10 @@ export function FrontPage({
                             ? "In Reading Queue"
                             : "Save to Queue"
                         }
-                        className={`min-w-[38px] min-h-[38px] p-2 rounded-full border cursor-pointer active:scale-[0.95] transition-all inline-flex items-center justify-center shrink-0 ${
+                        className={`min-w-[40px] min-h-[40px] p-2 rounded-full border cursor-pointer active:scale-[0.95] transition-all inline-flex items-center justify-center shrink-0 ${
                           queuedIds.includes(leadArticle.id)
                             ? "bg-white text-black border-white"
-                            : "border-neutral-800 text-neutral-300 hover:border-white hover:text-white"
+                            : "border-neutral-800 bg-black text-neutral-300 hover:border-white hover:text-white"
                         }`}
                       >
                         <ListPlus className="w-3.5 h-3.5 shrink-0" />
@@ -1427,7 +1409,7 @@ export function FrontPage({
                         onClick={() => onSendToDiscussion(leadArticle)}
                         aria-label="Send essay to discussion"
                         title="Send to Discussion"
-                        className="min-w-[38px] min-h-[38px] p-2 rounded-full border border-neutral-800 text-neutral-300 hover:border-white hover:text-white cursor-pointer active:scale-[0.95] transition-all inline-flex items-center justify-center shrink-0"
+                        className="min-w-[40px] min-h-[40px] p-2 rounded-full border border-neutral-800 bg-black text-neutral-300 hover:border-white hover:text-white cursor-pointer active:scale-[0.95] transition-all inline-flex items-center justify-center shrink-0"
                       >
                         <Forward className="w-3.5 h-3.5 shrink-0" />
                       </button>
@@ -1437,9 +1419,9 @@ export function FrontPage({
                   <button
                     type="button"
                     onClick={() => onOpenArticle(leadArticle.id)}
-                    className="min-h-[38px] px-3.5 py-1.5 text-xs font-semibold rounded-full bg-white text-black hover:opacity-85 inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0 ml-auto"
+                    className="min-h-[40px] px-4 py-2 text-xs font-semibold rounded-full bg-white text-black hover:opacity-85 active:scale-[0.97] inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ml-auto transition-all"
                   >
-                    <span>Read</span>
+                    <span>Read Essay</span>
                     <ArrowRight className="w-3.5 h-3.5 shrink-0" />
                   </button>
                 </div>
@@ -1447,9 +1429,9 @@ export function FrontPage({
             </motion.article>
           )}
 
-          {/* Responsive Editorial Cards Grid (1 col Phone · 2 cols Tablet · 3 cols Laptop/Desktop) */}
+          {/* Responsive Editorial Cards Grid (1 col Phone · 2 cols Tablet · 3 cols Desktop) */}
           {gridArticles.length > 0 && (
-            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6">
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5 sm:gap-6">
               {gridArticles.map((article, idx) => {
                 const isBookmarked = bookmarkedIds.includes(article.id);
                 const isEndorsed = endorsedIds.includes(article.id);
@@ -1457,6 +1439,7 @@ export function FrontPage({
                 const hasVideo = Boolean(
                   article.video || (article.mediaVideos?.length ?? 0) > 0
                 );
+                const hasMedia = Boolean(article.image || article.video);
 
                 return (
                   <motion.article
@@ -1464,14 +1447,14 @@ export function FrontPage({
                     initial={{ opacity: 0, y: 8 }}
                     animate={{ opacity: 1, y: 0 }}
                     transition={{ duration: 0.16, delay: idx * 0.03 }}
-                    className="rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-black overflow-hidden flex flex-col justify-between hover:border-neutral-400 dark:hover:border-neutral-600 transition-colors"
+                    className="rounded-2xl border border-neutral-800 bg-neutral-950/90 overflow-hidden flex flex-col justify-between hover:border-neutral-600 transition-colors"
                   >
                     <div>
                       {article.image ? (
                         <button
                           type="button"
                           onClick={() => onOpenArticle(article.id)}
-                          className="w-full h-48 overflow-hidden block border-b border-neutral-200 dark:border-neutral-800 cursor-pointer bg-neutral-100 dark:bg-neutral-900"
+                          className="w-full aspect-[16/10] overflow-hidden block border-b border-neutral-800 cursor-pointer bg-neutral-900"
                         >
                           <EditorialImage
                             src={article.image}
@@ -1484,7 +1467,7 @@ export function FrontPage({
                         <button
                           type="button"
                           onClick={() => onOpenArticle(article.id)}
-                          className="w-full h-48 overflow-hidden block border-b border-neutral-200 dark:border-neutral-800 cursor-pointer bg-black"
+                          className="w-full aspect-[16/10] overflow-hidden block border-b border-neutral-800 cursor-pointer bg-black"
                         >
                           <video
                             src={article.video}
@@ -1494,11 +1477,16 @@ export function FrontPage({
                             className="w-full h-full object-cover opacity-90 hover:opacity-100 transition-opacity"
                           />
                         </button>
-                      ) : null}
+                      ) : (
+                        <div className="px-5 sm:px-6 pt-5 pb-3 border-b border-neutral-900 flex items-center justify-between gap-2 text-[10px] font-mono uppercase tracking-[0.18em] text-neutral-400">
+                          <span>Editorial Commentary</span>
+                          <span className="tabular-nums">{article.subject}</span>
+                        </div>
+                      )}
 
-                      <div className="p-5 space-y-2.5">
-                        <div className="flex items-center justify-between gap-2 text-[11px] font-mono text-neutral-500 dark:text-neutral-400">
-                          <span className="font-semibold text-black dark:text-white truncate">
+                      <div className={`p-5 sm:p-6 space-y-2.5 ${!hasMedia ? "pt-4" : ""}`}>
+                        <div className="flex items-center justify-between gap-2 text-[11px] font-mono text-neutral-400">
+                          <span className="font-semibold text-white truncate">
                             {article.column ?? article.subject}
                           </span>
                           <span className="tabular-nums shrink-0">
@@ -1509,12 +1497,12 @@ export function FrontPage({
 
                         <h3
                           onClick={() => onOpenArticle(article.id)}
-                          className="font-display text-xl font-semibold text-black dark:text-white leading-snug cursor-pointer hover:opacity-75 transition-opacity line-clamp-2"
+                          className="font-display text-xl font-semibold text-white leading-[1.24] cursor-pointer hover:opacity-80 transition-opacity line-clamp-2"
                         >
                           {article.title}
                         </h3>
 
-                        <p className="text-xs text-neutral-500 dark:text-neutral-400">
+                        <p className="text-xs text-neutral-400">
                           {onOpenAuthorProfile ? (
                             <button
                               type="button"
@@ -1534,7 +1522,7 @@ export function FrontPage({
                           ) : null}
                         </p>
 
-                        <p className="text-sm text-neutral-600 dark:text-neutral-400 leading-relaxed line-clamp-3">
+                        <p className="text-sm text-neutral-300 leading-relaxed line-clamp-3">
                           {isSearching
                             ? getArticleBodySnippet(article, searchQuery) ||
                               article.abstract
@@ -1543,19 +1531,19 @@ export function FrontPage({
                       </div>
                     </div>
 
-                    <div className="px-5 pb-5 pt-2 space-y-3">
+                    <div className="px-5 sm:px-6 pb-5 pt-2 space-y-3">
                       {progress > 0 && (
                         <div>
-                          <div className="flex items-center justify-between text-[10px] font-mono text-neutral-500 dark:text-neutral-400 mb-1 tabular-nums">
+                          <div className="flex items-center justify-between text-[10px] font-mono text-neutral-400 mb-1 tabular-nums">
                             <span className="inline-flex items-center gap-1">
                               {progress >= 95 && <CheckCheck className="w-3 h-3" />}
                               <span>{progress >= 95 ? "Finished" : "Reading"}</span>
                             </span>
                             <span>{progress}%</span>
                           </div>
-                          <div className="h-1 w-full bg-neutral-200 dark:bg-neutral-800 rounded-full overflow-hidden">
+                          <div className="h-1 w-full bg-neutral-800 rounded-full overflow-hidden">
                             <div
-                              className="h-full bg-black dark:bg-white origin-left"
+                              className="h-full bg-white origin-left"
                               style={{ transform: `scaleX(${Math.min(1, progress / 100)})` }}
                             />
                           </div>
@@ -1572,7 +1560,7 @@ export function FrontPage({
                             className={`min-w-[38px] min-h-[38px] p-2 rounded-full border cursor-pointer active:scale-[0.95] transition-all inline-flex items-center justify-center shrink-0 ${
                               isEndorsed
                                 ? "bg-white text-black border-white"
-                                : "border-neutral-800 text-neutral-300 hover:border-white"
+                                : "border-neutral-800 bg-black text-neutral-300 hover:border-white hover:text-white"
                             }`}
                           >
                             <ThumbsUp className="w-3.5 h-3.5" />
@@ -1586,7 +1574,7 @@ export function FrontPage({
                             className={`min-w-[38px] min-h-[38px] p-2 rounded-full border cursor-pointer active:scale-[0.95] transition-all inline-flex items-center justify-center shrink-0 ${
                               isBookmarked
                                 ? "bg-white text-black border-white"
-                                : "border-neutral-800 text-neutral-300 hover:border-white"
+                                : "border-neutral-800 bg-black text-neutral-300 hover:border-white hover:text-white"
                             }`}
                           >
                             <Bookmark className="w-3.5 h-3.5" />
@@ -1602,7 +1590,7 @@ export function FrontPage({
                               className={`min-w-[38px] min-h-[38px] p-2 rounded-full border cursor-pointer active:scale-[0.95] transition-all inline-flex items-center justify-center shrink-0 ${
                                 queuedIds.includes(article.id)
                                   ? "bg-white text-black border-white"
-                                  : "border-neutral-800 text-neutral-300 hover:border-white"
+                                  : "border-neutral-800 bg-black text-neutral-300 hover:border-white hover:text-white"
                               }`}
                             >
                               <ListPlus className="w-3.5 h-3.5" />
@@ -1615,7 +1603,7 @@ export function FrontPage({
                               onClick={() => onSendToDiscussion(article)}
                               aria-label="Send essay to discussion"
                               title="Send to Discussion"
-                              className="min-w-[38px] min-h-[38px] p-2 rounded-full border border-neutral-800 text-neutral-300 hover:border-white hover:text-white cursor-pointer active:scale-[0.95] transition-all inline-flex items-center justify-center shrink-0"
+                              className="min-w-[38px] min-h-[38px] p-2 rounded-full border border-neutral-800 bg-black text-neutral-300 hover:border-white hover:text-white cursor-pointer active:scale-[0.95] transition-all inline-flex items-center justify-center shrink-0"
                             >
                               <Forward className="w-3.5 h-3.5" />
                             </button>
@@ -1636,7 +1624,7 @@ export function FrontPage({
                                 });
                               }}
                               aria-label="Delete custom reading"
-                              className="min-w-[38px] min-h-[38px] p-2 rounded-full border border-neutral-800 text-neutral-400 hover:text-white hover:border-white cursor-pointer inline-flex items-center justify-center shrink-0"
+                              className="min-w-[38px] min-h-[38px] p-2 rounded-full border border-neutral-800 bg-black text-neutral-400 hover:text-white hover:border-white cursor-pointer inline-flex items-center justify-center shrink-0"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>
@@ -1662,7 +1650,7 @@ export function FrontPage({
                                 }}
                                 aria-label="Delete published essay"
                                 title="Unpublish essay"
-                                className="min-w-[38px] min-h-[38px] p-2 rounded-full border border-neutral-800 text-neutral-400 hover:text-white hover:border-white cursor-pointer inline-flex items-center justify-center shrink-0"
+                                className="min-w-[38px] min-h-[38px] p-2 rounded-full border border-neutral-800 bg-black text-neutral-400 hover:text-white hover:border-white cursor-pointer inline-flex items-center justify-center shrink-0"
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
                               </button>
@@ -1687,7 +1675,7 @@ export function FrontPage({
 
           {/* Pagination */}
           {totalPages > 1 && (
-            <div className="pt-2 flex items-center justify-between gap-3 border-t border-neutral-200 dark:border-neutral-800">
+            <div className="pt-4 flex items-center justify-between gap-3 border-t border-neutral-800">
               <button
                 type="button"
                 disabled={safePage <= 1}
@@ -1695,13 +1683,13 @@ export function FrontPage({
                   setPage((p) => Math.max(1, p - 1));
                   window.scrollTo({ top: 0, behavior: "smooth" });
                 }}
-                className="px-4 py-2 text-xs font-medium rounded-full border border-neutral-300 dark:border-neutral-700 text-black dark:text-white disabled:opacity-40 inline-flex items-center gap-1.5 cursor-pointer disabled:cursor-default hover:border-black dark:hover:border-white"
+                className="min-h-[42px] px-4 py-2 text-xs font-medium rounded-full border border-neutral-700 bg-neutral-950 text-white disabled:opacity-40 inline-flex items-center gap-1.5 cursor-pointer disabled:cursor-default hover:border-white"
               >
                 <ChevronLeft className="w-3.5 h-3.5" />
                 <span>Previous</span>
               </button>
 
-              <span className="text-xs font-mono tabular-nums text-neutral-600 dark:text-neutral-400">
+              <span className="text-xs font-mono tabular-nums text-neutral-400">
                 Page {safePage} of {totalPages}
               </span>
 
@@ -1712,7 +1700,7 @@ export function FrontPage({
                   setPage((p) => Math.min(totalPages, p + 1));
                   window.scrollTo({ top: 0, behavior: "smooth" });
                 }}
-                className="px-4 py-2 text-xs font-medium rounded-full border border-neutral-300 dark:border-neutral-700 text-black dark:text-white disabled:opacity-40 inline-flex items-center gap-1.5 cursor-pointer disabled:cursor-default hover:border-black dark:hover:border-white"
+                className="min-h-[42px] px-4 py-2 text-xs font-medium rounded-full border border-neutral-700 bg-neutral-950 text-white disabled:opacity-40 inline-flex items-center gap-1.5 cursor-pointer disabled:cursor-default hover:border-white"
               >
                 <span>Next</span>
                 <ChevronRight className="w-3.5 h-3.5" />

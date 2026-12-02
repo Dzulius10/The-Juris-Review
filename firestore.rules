@@ -1130,6 +1130,8 @@ service cloud.firestore {
           'creatorUid',
           'creatorName',
           'adminUids',
+          'participantUids',
+          'participants',
           'adminsOnly',
           'editSettingsAdminsOnly',
           'replyCount',
@@ -1157,6 +1159,16 @@ service cloud.firestore {
           data.adminUids is list &&
           data.adminUids.size() <= 250 &&
           (data.adminUids.size() == 0 || data.adminUids[0] is string)
+        )) &&
+        (!('participantUids' in data) || (
+          data.participantUids is list &&
+          data.participantUids.size() <= 250 &&
+          (data.participantUids.size() == 0 || data.participantUids[0] is string)
+        )) &&
+        (!('participants' in data) || (
+          data.participants is list &&
+          data.participants.size() <= 250 &&
+          (data.participants.size() == 0 || data.participants[0] is map)
         )) &&
         (!('adminsOnly' in data) || data.adminsOnly is bool) &&
         (!('editSettingsAdminsOnly' in data) || data.editSettingsAdminsOnly is bool) &&
@@ -1648,7 +1660,7 @@ service cloud.firestore {
     match /privateDiscussions/{chatId} {
       allow get: if isValidId(chatId) &&
         isAuthenticated() &&
-        (resource == null || request.auth.uid in resource.data.participantUids);
+        (resource == null || request.auth.uid in resource.data.participantUids || isFounder());
       allow list: if isAuthenticated() &&
         request.auth.uid in resource.data.participantUids;
       allow create: if isValidId(chatId) &&
@@ -1799,7 +1811,16 @@ service cloud.firestore {
 
     // 11. Exclusive Founders & Members Private Chamber (Hidden From Readers)
     match /chamberRooms/{roomId} {
-      allow get: if isValidId(roomId) && isMemberOrFounder();
+      allow get: if isValidId(roomId) &&
+        isMemberOrFounder() &&
+        (
+          resource == null ||
+          roomId == 'founders-members-chamber' ||
+          isFounder() ||
+          resource.data.creatorUid == request.auth.uid ||
+          ('adminUids' in resource.data && resource.data.adminUids is list && request.auth.uid in resource.data.adminUids) ||
+          ('participantUids' in resource.data && resource.data.participantUids is list && request.auth.uid in resource.data.participantUids)
+        );
       allow list: if isMemberOrFounder();
       allow create: if isValidId(roomId) &&
         isMemberOrFounder() &&
@@ -1815,6 +1836,13 @@ service cloud.firestore {
         request.resource.data.creatorUid == resource.data.creatorUid &&
         request.resource.data.createdAt == resource.data.createdAt &&
         request.resource.data.updatedAt == request.time &&
+        (
+          roomId == 'founders-members-chamber' ||
+          isFounder() ||
+          resource.data.creatorUid == request.auth.uid ||
+          ('adminUids' in resource.data && resource.data.adminUids is list && request.auth.uid in resource.data.adminUids) ||
+          ('participantUids' in resource.data && resource.data.participantUids is list && request.auth.uid in resource.data.participantUids)
+        ) &&
         (
           (
             canSendInRoom(resource.data, isChamberRoomAdmin(resource.data)) &&
@@ -1833,6 +1861,8 @@ service cloud.firestore {
               'description',
               'avatarUrl',
               'adminUids',
+              'participantUids',
+              'participants',
               'adminsOnly',
               'editSettingsAdminsOnly',
               'pinnedMessage',
@@ -1846,6 +1876,17 @@ service cloud.firestore {
               'title',
               'description',
               'avatarUrl',
+              'participantUids',
+              'participants',
+              'updatedAtLabel',
+              'updatedAt'
+            ])
+          ) ||
+          (
+            roomId == 'founders-members-chamber' &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'participantUids',
+              'participants',
               'updatedAtLabel',
               'updatedAt'
             ])
@@ -1866,12 +1907,44 @@ service cloud.firestore {
       match /messages/{messageId} {
         allow get: if isValidId(roomId) &&
           isValidId(messageId) &&
-          isMemberOrFounder();
-        allow list: if isValidId(roomId) && isMemberOrFounder();
+          isMemberOrFounder() &&
+          (
+            roomId == 'founders-members-chamber' ||
+            isFounder() ||
+            (
+              exists(/databases/$(database)/documents/chamberRooms/$(roomId)) &&
+              (
+                get(/databases/$(database)/documents/chamberRooms/$(roomId)).data.creatorUid == request.auth.uid ||
+                ('adminUids' in get(/databases/$(database)/documents/chamberRooms/$(roomId)).data && get(/databases/$(database)/documents/chamberRooms/$(roomId)).data.adminUids is list && request.auth.uid in get(/databases/$(database)/documents/chamberRooms/$(roomId)).data.adminUids) ||
+                ('participantUids' in get(/databases/$(database)/documents/chamberRooms/$(roomId)).data && get(/databases/$(database)/documents/chamberRooms/$(roomId)).data.participantUids is list && request.auth.uid in get(/databases/$(database)/documents/chamberRooms/$(roomId)).data.participantUids)
+              )
+            )
+          );
+        allow list: if isValidId(roomId) &&
+          isMemberOrFounder() &&
+          (
+            roomId == 'founders-members-chamber' ||
+            isFounder() ||
+            (
+              exists(/databases/$(database)/documents/chamberRooms/$(roomId)) &&
+              (
+                get(/databases/$(database)/documents/chamberRooms/$(roomId)).data.creatorUid == request.auth.uid ||
+                ('adminUids' in get(/databases/$(database)/documents/chamberRooms/$(roomId)).data && get(/databases/$(database)/documents/chamberRooms/$(roomId)).data.adminUids is list && request.auth.uid in get(/databases/$(database)/documents/chamberRooms/$(roomId)).data.adminUids) ||
+                ('participantUids' in get(/databases/$(database)/documents/chamberRooms/$(roomId)).data && get(/databases/$(database)/documents/chamberRooms/$(roomId)).data.participantUids is list && request.auth.uid in get(/databases/$(database)/documents/chamberRooms/$(roomId)).data.participantUids)
+              )
+            )
+          );
         allow create: if isValidId(roomId) &&
           isValidId(messageId) &&
           isMemberOrFounder() &&
           exists(/databases/$(database)/documents/chamberRooms/$(roomId)) &&
+          (
+            roomId == 'founders-members-chamber' ||
+            isFounder() ||
+            get(/databases/$(database)/documents/chamberRooms/$(roomId)).data.creatorUid == request.auth.uid ||
+            ('adminUids' in get(/databases/$(database)/documents/chamberRooms/$(roomId)).data && get(/databases/$(database)/documents/chamberRooms/$(roomId)).data.adminUids is list && request.auth.uid in get(/databases/$(database)/documents/chamberRooms/$(roomId)).data.adminUids) ||
+            ('participantUids' in get(/databases/$(database)/documents/chamberRooms/$(roomId)).data && get(/databases/$(database)/documents/chamberRooms/$(roomId)).data.participantUids is list && request.auth.uid in get(/databases/$(database)/documents/chamberRooms/$(roomId)).data.participantUids)
+          ) &&
           canSendInRoom(
             get(/databases/$(database)/documents/chamberRooms/$(roomId)).data,
             isChamberRoomAdmin(get(/databases/$(database)/documents/chamberRooms/$(roomId)).data)
@@ -1880,6 +1953,18 @@ service cloud.firestore {
         allow update: if isValidId(roomId) &&
           isValidId(messageId) &&
           isMemberOrFounder() &&
+          (
+            roomId == 'founders-members-chamber' ||
+            isFounder() ||
+            (
+              exists(/databases/$(database)/documents/chamberRooms/$(roomId)) &&
+              (
+                get(/databases/$(database)/documents/chamberRooms/$(roomId)).data.creatorUid == request.auth.uid ||
+                ('adminUids' in get(/databases/$(database)/documents/chamberRooms/$(roomId)).data && get(/databases/$(database)/documents/chamberRooms/$(roomId)).data.adminUids is list && request.auth.uid in get(/databases/$(database)/documents/chamberRooms/$(roomId)).data.adminUids) ||
+                ('participantUids' in get(/databases/$(database)/documents/chamberRooms/$(roomId)).data && get(/databases/$(database)/documents/chamberRooms/$(roomId)).data.participantUids is list && request.auth.uid in get(/databases/$(database)/documents/chamberRooms/$(roomId)).data.participantUids)
+              )
+            )
+          ) &&
           isValidDiscussionMessageUpdate(request.resource.data, resource.data, roomId, messageId);
         allow delete: if isValidId(roomId) &&
           isValidId(messageId) &&

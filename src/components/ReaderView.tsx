@@ -1481,8 +1481,8 @@ export function ReaderView({
                     <p className="font-display text-sm font-semibold text-black">
                       The Juris Review · Legal Writing &amp; Review
                     </p>
-                    <p className="text-[10px] font-mono text-neutral-600">
-                      Where the conversation becomes literature
+                    <p className="text-[10px] font-serif italic text-neutral-600">
+                      Where the conversation becomes literature. | Dissecting the law, one publication at a time. | An annex of The Learned Conversation
                     </p>
                   </div>
                 </div>

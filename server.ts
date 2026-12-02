@@ -2247,6 +2247,18 @@ async function startServer() {
   const serializeRoomPeers = (roomId: string) => {
     const room = callRooms.get(roomId);
     if (!room) return [];
+    const now = Date.now();
+    for (const [peerId, p] of Array.from(room.entries())) {
+      const deadWs = p.ws !== null && p.ws.readyState !== WebSocket.OPEN;
+      const staleHttp = p.ws === null && now - p.lastSeenMs > 15000;
+      if (deadWs || staleHttp) {
+        room.delete(peerId);
+      }
+    }
+    if (room.size === 0) {
+      callRooms.delete(roomId);
+      return [];
+    }
     return Array.from(room.values()).map((p) => ({
       peerId: p.peerId,
       uid: p.uid,

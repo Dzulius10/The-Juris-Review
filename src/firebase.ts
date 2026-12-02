@@ -601,9 +601,15 @@ export async function loadOrCreateUserAccount(
       Object.keys(localSeed.studySecondsByDate).length > 0;
 
     if (needsMergeSync) {
+      const preservedUid =
+        typeof data.uid === "string" && data.uid.trim() ? data.uid : user.uid;
+      const preservedEmail =
+        typeof data.email === "string" && data.email.trim()
+          ? data.email
+          : profile.email;
       const updatePayload: Record<string, unknown> = {
-        uid: user.uid,
-        email: profile.email,
+        uid: preservedUid,
+        email: preservedEmail,
         displayName: profile.displayName,
         lawLevel: profile.lawLevel,
         country: cleanCountry,
@@ -624,6 +630,8 @@ export async function loadOrCreateUserAccount(
       }
       if (avatarUrl) {
         updatePayload.avatarUrl = avatarUrl;
+      } else if (typeof data.avatarUrl === "string" && data.avatarUrl) {
+        updatePayload.avatarUrl = "";
       }
       if (resolvedGrantId) {
         updatePayload.roleGrantId = resolvedGrantId;
@@ -633,7 +641,21 @@ export async function loadOrCreateUserAccount(
       try {
         await updateDoc(ref, updatePayload);
       } catch {
-        // Fallback full heal if partial legacy doc had incompatible legacy keys
+        // Fallback: if full merge failed (e.g. legacy map size), ensure role promotion still writes cleanly
+        if (roleChanged) {
+          try {
+            const rolePatch: Record<string, unknown> = {
+              role: resolvedRole,
+              updatedAt: serverTimestamp(),
+            };
+            if (resolvedGrantId) {
+              rolePatch.roleGrantId = resolvedGrantId;
+            }
+            await updateDoc(ref, rolePatch);
+          } catch {
+            // Fall through to full doc heal
+          }
+        }
         try {
           await setDoc(ref, {
             ...updatePayload,
@@ -1406,9 +1428,11 @@ async function createDiscussionThreadDirect(input: {
   category: DiscussionCategory;
   nowLabel: string;
 }): Promise<string> {
+  const rawTitle = clampString(input.title, "Legal Discussion", 180);
+  const safeTitle = rawTitle.length >= 3 ? rawTitle : `${rawTitle} Room`.slice(0, 180);
   await setDoc(doc(db, "discussions", input.safeId), {
     id: input.safeId,
-    title: clampString(input.title, "Legal Discussion", 180),
+    title: safeTitle,
     body: clampString(input.body, "Starting a peer discussion.", 4000),
     category: input.category,
     creatorUid: input.creator.uid,
@@ -4321,16 +4345,40 @@ async function createChamberRoomDirect(input: {
   title: string;
   description: string;
   nowLabel: string;
+  initialParticipants?: PrivateDiscussionParticipant[];
 }): Promise<void> {
-  const { roomId, creator, title, description, nowLabel } = input;
+  const { roomId, creator, title, description, nowLabel, initialParticipants } = input;
   const ref = doc(db, "chamberRooms", roomId);
-  const creatorParticipant = {
+  const creatorParticipant: Record<string, unknown> = {
     uid: creator.uid,
     displayName: creator.displayName,
     track: creator.lawLevel || "LL.B.",
     country: creator.country || "Worldwide",
     ...(creator.avatarUrl ? { avatarUrl: creator.avatarUrl } : {}),
   };
+
+  const mergedMap = new Map<string, Record<string, unknown>>();
+  mergedMap.set(creator.uid, creatorParticipant);
+
+  if (Array.isArray(initialParticipants)) {
+    for (const m of initialParticipants) {
+      if (m.uid && !mergedMap.has(m.uid) && mergedMap.size < 250) {
+        const entry: Record<string, unknown> = {
+          uid: m.uid,
+          displayName: clampString(m.displayName, "Chamber Member", 80),
+          track: clampString(m.track, "LL.B.", 60),
+          country: clampString(m.country || "Worldwide", "Worldwide", 60),
+        };
+        const av = sanitizeAvatarUrl(m.avatarUrl);
+        if (av) entry.avatarUrl = av;
+        mergedMap.set(m.uid, entry);
+      }
+    }
+  }
+
+  const allParticipants = Array.from(mergedMap.values());
+  const allParticipantUids = allParticipants.map((p) => String(p.uid));
+
   await setDoc(ref, {
     id: roomId,
     title: clampString(title, "Chamber Group", 160),
@@ -4338,8 +4386,8 @@ async function createChamberRoomDirect(input: {
     creatorUid: creator.uid,
     creatorName: clampString(creator.displayName, "Chamber Member", 80),
     adminUids: [creator.uid],
-    participantUids: [creator.uid],
-    participants: [creatorParticipant],
+    participantUids: allParticipantUids,
+    participants: allParticipants,
     adminsOnly: false,
     editSettingsAdminsOnly: true,
     replyCount: 0,
@@ -4355,6 +4403,7 @@ export async function createChamberRoom(input: {
   creator: StudentProfile;
   title: string;
   description?: string;
+  initialParticipants?: PrivateDiscussionParticipant[];
 }): Promise<ChamberRoomThread> {
   const roomId = `ch-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
   const path = `chamberRooms/${roomId}`;
@@ -4370,14 +4419,28 @@ export async function createChamberRoom(input: {
       input.description?.trim() ||
       "Private group thread for verified Members & Founders.",
     nowLabel,
+    initialParticipants: input.initialParticipants,
   };
-  const creatorParticipant = {
+  const creatorParticipant: PrivateDiscussionParticipant = {
     uid: input.creator.uid,
     displayName: input.creator.displayName,
     track: input.creator.lawLevel || "LL.B.",
     country: input.creator.country || "Worldwide",
     ...(input.creator.avatarUrl ? { avatarUrl: input.creator.avatarUrl } : {}),
   };
+
+  const optimisticMap = new Map<string, PrivateDiscussionParticipant>();
+  optimisticMap.set(input.creator.uid, creatorParticipant);
+  if (Array.isArray(input.initialParticipants)) {
+    for (const m of input.initialParticipants) {
+      if (m.uid && !optimisticMap.has(m.uid)) {
+        optimisticMap.set(m.uid, m);
+      }
+    }
+  }
+  const optimisticParticipants = Array.from(optimisticMap.values());
+  const optimisticUids = optimisticParticipants.map((p) => p.uid);
+
   const optimistic: ChamberRoomThread = {
     id: roomId,
     title: clampString(input.title, "Chamber Group", 160),
@@ -4385,8 +4448,8 @@ export async function createChamberRoom(input: {
     creatorUid: input.creator.uid,
     creatorName: clampString(input.creator.displayName, "Chamber Member", 80),
     adminUids: [input.creator.uid],
-    participantUids: [input.creator.uid],
-    participants: [creatorParticipant],
+    participantUids: optimisticUids,
+    participants: optimisticParticipants,
     replyCount: 0,
     lastMessagePreview: "",
     createdAtLabel: nowLabel,
@@ -4409,6 +4472,36 @@ export async function createChamberRoom(input: {
     (err) => handleFirestoreError(err, OperationType.CREATE, path)
   );
   return optimistic;
+}
+
+export async function removeParticipantFromChamberRoom(input: {
+  roomId: string;
+  targetUid: string;
+}): Promise<void> {
+  const safeId = input.roomId.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 128);
+  const ref = doc(db, "chamberRooms", safeId);
+  try {
+    const snap = await getDoc(ref);
+    if (!snap.exists()) throw new Error("Chamber room not found.");
+    const data = snap.data() as Record<string, unknown>;
+    const existingList = Array.isArray(data.participants)
+      ? (data.participants as Array<Record<string, unknown>>)
+      : [];
+    const nextParticipants = existingList.filter((p) => p.uid !== input.targetUid);
+    const nextUids = nextParticipants.map((p) => String(p.uid));
+    const nextAdminUids = Array.isArray(data.adminUids)
+      ? (data.adminUids as string[]).filter((u) => u !== input.targetUid)
+      : [];
+    await updateDoc(ref, {
+      participantUids: nextUids,
+      participants: nextParticipants,
+      adminUids: nextAdminUids,
+      updatedAtLabel: "Just now",
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `chamberRooms/${safeId}`);
+  }
 }
 
 export async function addParticipantsToChamberRoom(input: {
@@ -5177,7 +5270,11 @@ export async function updateRoomDetails(input: {
   description?: string;
 }): Promise<void> {
   const safeId = input.roomId.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 128);
-  const cleanTitle = clampString(input.title, "Discussion", 160);
+  const rawTitle = clampString(input.title, "Discussion", 160);
+  const cleanTitle =
+    input.kind === "public" && rawTitle.length < 3
+      ? `${rawTitle} Room`.slice(0, 160)
+      : rawTitle;
   const collectionName = resolveRoomCollectionName(input.kind);
   const patch: Record<string, unknown> = {
     title: cleanTitle,

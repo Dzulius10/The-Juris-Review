@@ -935,25 +935,29 @@ export function DiscussionCallPanel({
     }
   }, [roomId, stopRelayEngines]);
 
+  const joinedRemotePeers = Object.values(remotePeers).filter(
+    (entry) =>
+      entry.peer.peerId !== peerIdRef.current &&
+      (!profile.uid || entry.peer.uid !== profile.uid)
+  );
+  const hasJoinedParticipant =
+    joinedRemotePeers.length > 0 && !isConnecting && !duplicateAccountError;
+
   useEffect(() => {
-    const hasPeers = Object.keys(remotePeers).length > 0;
-    if (!hasPeers) {
+    if (!hasJoinedParticipant) {
       setCallActiveTimeMs(null);
       setCallSeconds(0);
       return;
     }
+    const startMs = callActiveTimeMs ?? Date.now();
     if (!callActiveTimeMs) {
-      setCallActiveTimeMs(Date.now());
+      setCallActiveTimeMs(startMs);
     }
     const timer = setInterval(() => {
-      if (callActiveTimeMs) {
-        setCallSeconds(
-          Math.max(0, Math.floor((Date.now() - callActiveTimeMs) / 1000))
-        );
-      }
+      setCallSeconds(Math.max(0, Math.floor((Date.now() - startMs) / 1000)));
     }, 1000);
     return () => clearInterval(timer);
-  }, [remotePeers, callActiveTimeMs]);
+  }, [hasJoinedParticipant, callActiveTimeMs]);
 
   const createPeerConnection = useCallback(
     (targetPeer: CallPeerInfo, isInitiator: boolean) => {
@@ -1984,7 +1988,12 @@ export function DiscussionCallPanel({
           const totalSec = callSecondsRef.current;
           const mm = String(Math.floor(totalSec / 60)).padStart(2, "0");
           const ss = String(totalSec % 60).padStart(2, "0");
-          const count = Object.keys(remotePeersRefObj.current).length + 1;
+          const activeEntries = Object.values(remotePeersRefObj.current).filter(
+            (entry) =>
+              entry.peer.peerId !== peerIdRef.current &&
+              (!profile.uid || entry.peer.uid !== profile.uid)
+          );
+          const count = activeEntries.length + 1;
 
           ctx.fillStyle = "#080808";
           ctx.fillRect(0, 0, canvas.width, canvas.height);
@@ -2017,8 +2026,10 @@ export function DiscussionCallPanel({
           ctx.fillStyle = "#a3a3a3";
           ctx.font = "500 14px ui-monospace, SFMono-Regular, monospace";
           const micTxt = micMutedRef.current ? "MUTED" : "MIC ON";
+          const statusHud =
+            activeEntries.length > 0 ? `${mm}:${ss} · ${count} IN ROOM` : "CALLING";
           ctx.fillText(
-            `LIVE CALL · ${mm}:${ss} · ${count} IN ROOM · ${micTxt}`,
+            `LIVE CALL · ${statusHud} · ${micTxt}`,
             canvas.width / 2,
             188
           );
@@ -2042,8 +2053,12 @@ export function DiscussionCallPanel({
   const canUseOsPip =
     typeof document !== "undefined" && Boolean(document.pictureInPictureEnabled);
 
-  const remoteList = Object.values(remotePeers);
-  const durationLabel = formatCallDuration(callSeconds);
+  const remoteList = joinedRemotePeers;
+  const durationLabel = hasJoinedParticipant
+    ? formatCallDuration(callSeconds)
+    : isConnecting
+      ? "Connecting..."
+      : "Calling...";
   const participantCount = remoteList.length + (duplicateAccountError ? 0 : 1);
   const hasAnyVideoActive =
     !videoOff ||
@@ -2092,8 +2107,16 @@ export function DiscussionCallPanel({
           </div>
           <div className="min-w-0">
             <p className="text-xs font-semibold text-white truncate">{roomTitle}</p>
-            <p className="text-[10px] font-mono text-emerald-400 flex items-center gap-1">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+            <p
+              className={`text-[10px] font-mono flex items-center gap-1 ${
+                hasJoinedParticipant ? "text-emerald-400" : "text-neutral-300"
+              }`}
+            >
+              <span
+                className={`w-1.5 h-1.5 rounded-full animate-pulse ${
+                  hasJoinedParticipant ? "bg-emerald-400" : "bg-amber-400"
+                }`}
+              />
               <span>{durationLabel}</span>
             </p>
           </div>
@@ -2180,7 +2203,11 @@ export function DiscussionCallPanel({
             <Lock className="w-3 h-3 text-neutral-400 shrink-0" />
             <span>End-to-end encrypted</span>
             <span className="text-neutral-500">·</span>
-            <span className="font-mono text-emerald-400 font-semibold tabular-nums">
+            <span
+              className={`font-mono font-semibold tabular-nums ${
+                hasJoinedParticipant ? "text-emerald-400" : "text-neutral-300"
+              }`}
+            >
               {durationLabel}
             </span>
           </div>
@@ -2277,7 +2304,7 @@ export function DiscussionCallPanel({
             <div className="w-20 h-20 rounded-full border border-neutral-700 bg-neutral-900 flex items-center justify-center animate-pulse">
               <Loader2 className="w-8 h-8 animate-spin text-white" />
             </div>
-            <p className="text-sm font-medium">Connecting call · {durationLabel}</p>
+            <p className="text-sm font-medium">{durationLabel}</p>
           </div>
         ) : hasAnyVideoActive ? (
           /* VIDEO CALL VIEW */
@@ -2385,7 +2412,7 @@ export function DiscussionCallPanel({
               <p className="text-sm text-neutral-400">
                 {remoteList.length > 0
                   ? remoteList.map((r) => r.peer.displayName).join(", ")
-                  : "Connecting voice peer..."}
+                  : "Calling · Waiting for others to join..."}
               </p>
             </div>
 

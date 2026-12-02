@@ -80,6 +80,7 @@ import {
   X,
 } from "lucide-react";
 import {
+  addParticipantsToChamberRoom,
   addParticipantsToPrivateGroup,
   blockUser,
   createChamberRoom,
@@ -99,6 +100,7 @@ import {
   leavePrivateGroup,
   markMessageViewOnceOpened,
   markRoomMessagesAsRead,
+  removeParticipantFromChamberRoom,
   removeParticipantFromPrivateGroup,
   reportUser,
   sendChamberReply,
@@ -123,6 +125,7 @@ import {
   updateUserPresence,
 } from "../firebase";
 import {
+  ChamberDeskDiscussionPin,
   ChamberRoomThread,
   DiscussionAttachment,
   DiscussionAttachmentContactMeta,
@@ -152,6 +155,7 @@ import { downloadAttachment } from "../utils/downloadFile";
 import { extractLegalCitations } from "../utils/legalCitations";
 import { formatLastSeenLabel, isUserCurrentlyOnline } from "../utils/presence";
 import { WhatsAppFormattedText } from "../utils/whatsappFormat";
+import { ChamberMemberDesk } from "./ChamberMemberDesk";
 import { CallPeerInfo } from "./DiscussionCallPanel";
 import { ConfirmDeletionDialog } from "./ConfirmDeletionDialog";
 import {
@@ -855,15 +859,6 @@ async function resizeStickerImageToFile(file: File, resolvedMime: string): Promi
   }
 }
 
-const DISCUSSION_CATEGORIES: Array<DiscussionCategory | "All Topics"> = [
-  "All Topics",
-  "Nigerian Law & Bar",
-  "Constitutional & Rights",
-  "Case Law & Exam Prep",
-  "Legal Tech & AI",
-  "General Lounge",
-];
-
 const CREATABLE_CATEGORIES: DiscussionCategory[] = [
   "Nigerian Law & Bar",
   "Constitutional & Rights",
@@ -972,9 +967,6 @@ export function DiscussionsView({
   const [railSection] = useState<"chats" | "calls">("chats");
   const [railFilter, setRailFilter] = useState<RailFilterMode>("all");
   const [showArchivedRail, setShowArchivedRail] = useState(false);
-  const [selectedCategory, setSelectedCategory] = useState<
-    DiscussionCategory | "All Topics"
-  >("All Topics");
   const [searchQuery, setSearchQuery] = useState("");
   const [searchFocused, setSearchFocused] = useState(false);
 
@@ -1269,12 +1261,19 @@ export function DiscussionsView({
     }
     if (profile?.role === "founder" || profile?.role === "member") {
       for (const r of chamberRooms) {
-        opts.push({
-          kind: "chamber",
-          id: r.id,
-          label: r.title,
-          roomTitle: r.title,
-        });
+        if (
+          r.id === DEFAULT_CHAMBER_ROOM_ID ||
+          r.creatorUid === profile.uid ||
+          r.adminUids?.includes(profile.uid) ||
+          r.participantUids?.includes(profile.uid)
+        ) {
+          opts.push({
+            kind: "chamber",
+            id: r.id,
+            label: r.title,
+            roomTitle: r.title,
+          });
+        }
       }
     }
     for (const t of threads) {
@@ -1558,8 +1557,18 @@ export function DiscussionsView({
   const [newChamberOpen, setNewChamberOpen] = useState(false);
   const [newChamberTitle, setNewChamberTitle] = useState("");
   const [newChamberDesc, setNewChamberDesc] = useState("");
+  const [chamberSelectedMembers, setChamberSelectedMembers] = useState<MemberDirectoryEntry[]>([]);
+  const [chamberMemberSearch, setChamberMemberSearch] = useState("");
   const [creatingChamber, setCreatingChamber] = useState(false);
   const [chamberModalError, setChamberModalError] = useState<string | null>(null);
+
+  // Chamber Member Desk & Participant Management
+  const [chamberDeskOpen, setChamberDeskOpen] = useState(false);
+  const [addChamberMemberOpen, setAddChamberMemberOpen] = useState(false);
+  const [addChamberMemberSearch, setAddChamberMemberSearch] = useState("");
+  const [addingChamberMembers, setAddingChamberMembers] = useState(false);
+  const [selectedMembersToAdd, setSelectedMembersToAdd] = useState<MemberDirectoryEntry[]>([]);
+  const [removingChamberUid, setRemovingChamberUid] = useState<string | null>(null);
 
   // Discussion Settings modal & avatar quick-upload
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -1761,6 +1770,21 @@ export function DiscussionsView({
     return map;
   }, [memberDirectory]);
 
+  const isUserInChamberRoom = (room: ChamberRoomThread): boolean => {
+    if (room.id === DEFAULT_CHAMBER_ROOM_ID) return true;
+    if (!profile?.uid) return false;
+    return (
+      room.creatorUid === profile.uid ||
+      Boolean(room.adminUids?.includes(profile.uid)) ||
+      Boolean(room.participantUids?.includes(profile.uid))
+    );
+  };
+
+  const visibleChamberRooms = useMemo(() => {
+    if (!canAccessChamber) return [];
+    return chamberRooms.filter(isUserInChamberRoom);
+  }, [canAccessChamber, chamberRooms, profile?.uid]);
+
   const activeThread = useMemo(() => {
     if (activeRoom?.kind !== "public") return null;
     return threads.find((t) => t.id === activeRoom.id) ?? null;
@@ -1773,8 +1797,50 @@ export function DiscussionsView({
 
   const activeChamberRoom = useMemo(() => {
     if (!canAccessChamber || activeRoom?.kind !== "chamber") return null;
-    return chamberRooms.find((r) => r.id === activeRoom.id) ?? null;
-  }, [canAccessChamber, chamberRooms, activeRoom]);
+    return visibleChamberRooms.find((r) => r.id === activeRoom.id) ?? null;
+  }, [canAccessChamber, visibleChamberRooms, activeRoom]);
+
+  const chamberParticipantsList = useMemo<MemberDirectoryEntry[]>(() => {
+    if (!activeChamberRoom) return [];
+    if (activeChamberRoom.id === DEFAULT_CHAMBER_ROOM_ID) {
+      return memberDirectory.filter(
+        (m) => m.role === "founder" || m.role === "member"
+      );
+    }
+    const uidSet = new Set<string>();
+    if (activeChamberRoom.creatorUid) uidSet.add(activeChamberRoom.creatorUid);
+    for (const u of activeChamberRoom.adminUids ?? []) {
+      if (u) uidSet.add(u);
+    }
+    for (const u of activeChamberRoom.participantUids ?? []) {
+      if (u) uidSet.add(u);
+    }
+    for (const p of activeChamberRoom.participants ?? []) {
+      if (p.uid) uidSet.add(p.uid);
+    }
+    const participantMap = new Map(
+      (activeChamberRoom.participants ?? []).map((p) => [p.uid, p])
+    );
+    const list: MemberDirectoryEntry[] = [];
+    for (const uid of uidSet) {
+      const live = memberMap[uid];
+      if (live) {
+        list.push(live);
+      } else {
+        const snap = participantMap.get(uid);
+        list.push({
+          uid,
+          displayName: snap?.displayName || (uid === activeChamberRoom.creatorUid ? activeChamberRoom.creatorName : "Chamber Member"),
+          lawLevel: snap?.track || "LL.B.",
+          country: snap?.country || "Worldwide",
+          role: "member",
+          avatarUrl: snap?.avatarUrl,
+          updatedAtMs: activeChamberRoom.updatedAtMs,
+        });
+      }
+    }
+    return list;
+  }, [activeChamberRoom, memberDirectory, memberMap]);
 
   const isFounderUser = (uid: string): boolean => {
     if (!uid) return false;
@@ -1834,8 +1900,8 @@ export function DiscussionsView({
   useEffect(() => {
     for (const t of threads) seenRoomKeysRef.current.add(`public:${t.id}`);
     for (const c of privateChats) seenRoomKeysRef.current.add(`private:${c.id}`);
-    for (const r of chamberRooms) seenRoomKeysRef.current.add(`chamber:${r.id}`);
-  }, [threads, privateChats, chamberRooms]);
+    for (const r of visibleChamberRooms) seenRoomKeysRef.current.add(`chamber:${r.id}`);
+  }, [threads, privateChats, visibleChamberRooms]);
 
   useEffect(() => {
     if (!profile?.uid || !activeRoom) return;
@@ -1850,7 +1916,7 @@ export function DiscussionsView({
         setActiveRoom(null);
       }
     } else if (activeRoom.kind === "chamber" && !loadingChamber) {
-      if (!chamberRooms.some((r) => r.id === activeRoom.id)) {
+      if (!visibleChamberRooms.some((r) => r.id === activeRoom.id)) {
         setActiveRoom(null);
       }
     }
@@ -1859,7 +1925,7 @@ export function DiscussionsView({
     activeRoom,
     threads,
     privateChats,
-    chamberRooms,
+    visibleChamberRooms,
     loadingThreads,
     loadingPrivate,
     loadingChamber,
@@ -2284,7 +2350,7 @@ export function DiscussionsView({
   const archivedChatsCount = useMemo(() => {
     let count = 0;
     if (canAccessChamber) {
-      for (const room of chamberRooms) {
+      for (const room of visibleChamberRooms) {
         if (archivedChatKeys.includes(`chamber:${room.id}`)) count += 1;
       }
     }
@@ -2295,7 +2361,7 @@ export function DiscussionsView({
       if (archivedChatKeys.includes(`public:${thread.id}`)) count += 1;
     }
     return count;
-  }, [canAccessChamber, chamberRooms, privateChats, threads, archivedChatKeys]);
+  }, [canAccessChamber, visibleChamberRooms, privateChats, threads, archivedChatKeys]);
 
   const findCachedMessageMatch = (
     key: string,
@@ -2327,7 +2393,7 @@ export function DiscussionsView({
     const list: UnifiedRailItem[] = [];
 
     if (canAccessChamber) {
-      for (const room of chamberRooms) {
+      for (const room of visibleChamberRooms) {
         const key = `chamber:${room.id}`;
         const isArchived = archivedChatKeys.includes(key);
         const directMatch =
@@ -2387,11 +2453,6 @@ export function DiscussionsView({
     for (const thread of threads) {
       const key = `public:${thread.id}`;
       const isArchived = archivedChatKeys.includes(key);
-      const catOk =
-        isSearching ||
-        selectedCategory === "All Topics" ||
-        thread.category === selectedCategory;
-      if (!catOk) continue;
       const creatorLive = memberMap[thread.creatorUid];
       const directMatch =
         !q ||
@@ -2452,12 +2513,11 @@ export function DiscussionsView({
     });
   }, [
     canAccessChamber,
-    chamberRooms,
+    visibleChamberRooms,
     privateChats,
     threads,
     railFilter,
     showArchivedRail,
-    selectedCategory,
     searchQuery,
     profile,
     memberMap,
@@ -3075,13 +3135,23 @@ export function DiscussionsView({
     setCreatingChamber(true);
     setChamberModalError(null);
     try {
+      const initialParticipants: PrivateDiscussionParticipant[] = chamberSelectedMembers.map((m) => ({
+        uid: m.uid,
+        displayName: m.displayName,
+        track: m.lawLevel,
+        country: m.country,
+        avatarUrl: m.avatarUrl,
+      }));
       const room = await createChamberRoom({
         creator: profile,
         title: newChamberTitle.trim(),
         description: newChamberDesc.trim() || undefined,
+        initialParticipants,
       });
       setNewChamberTitle("");
       setNewChamberDesc("");
+      setChamberSelectedMembers([]);
+      setChamberMemberSearch("");
       setNewChamberOpen(false);
       setActiveRoom({ kind: "chamber", id: room.id });
     } catch (err) {
@@ -3090,6 +3160,128 @@ export function DiscussionsView({
       );
     } finally {
       setCreatingChamber(false);
+    }
+  };
+
+  const handleSaveMessageToMemberDesk = (targetMsg: DiscussionMessage) => {
+    if (!profile?.uid || !activeRoom) return;
+    const chamberId = activeRoom.id;
+    const key = `tjr_desk_${chamberId}_${profile.uid}`;
+    try {
+      const raw = localStorage.getItem(key);
+      const parsed = raw
+        ? JSON.parse(raw)
+        : {
+            chamberId,
+            pinnedDiscussions: [],
+            notes: [],
+            referencedArticles: [],
+            updatedAtMs: Date.now(),
+          };
+      const existingPins: ChamberDeskDiscussionPin[] = Array.isArray(
+        parsed.pinnedDiscussions
+      )
+        ? parsed.pinnedDiscussions
+        : [];
+      if (existingPins.some((p) => p.messageId === targetMsg.id)) {
+        setModerationNotice("Already saved to your Chamber Member Desk.");
+        return;
+      }
+      const newPin: ChamberDeskDiscussionPin = {
+        id: `cpin-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        messageId: targetMsg.id,
+        senderUid: targetMsg.senderUid,
+        senderName: targetMsg.senderName,
+        senderTrack: targetMsg.senderTrack,
+        body: targetMsg.body || "",
+        hasAttachment: Boolean(targetMsg.attachments && targetMsg.attachments.length > 0),
+        attachmentName: targetMsg.attachments?.[0]?.name,
+        createdAtMs: targetMsg.createdAtMs,
+        createdAtLabel: targetMsg.createdAtLabel,
+        pinnedAtMs: Date.now(),
+      };
+      parsed.pinnedDiscussions = [newPin, ...existingPins];
+      parsed.updatedAtMs = Date.now();
+      localStorage.setItem(key, JSON.stringify(parsed));
+      setModerationNotice("Saved to your Chamber Member Desk.");
+    } catch (err) {
+      console.warn("Failed to pin message to desk:", err);
+    }
+  };
+
+  const handleAddParticipantsToChamber = async () => {
+    if (!activeChamberRoom || selectedMembersToAdd.length === 0 || addingChamberMembers) return;
+    setAddingChamberMembers(true);
+    setSettingsNotice(null);
+    try {
+      const membersToAdd: PrivateDiscussionParticipant[] = selectedMembersToAdd.map((m) => ({
+        uid: m.uid,
+        displayName: m.displayName,
+        track: m.lawLevel,
+        country: m.country,
+        avatarUrl: m.avatarUrl,
+      }));
+      await addParticipantsToChamberRoom({
+        roomId: activeChamberRoom.id,
+        membersToAdd,
+      });
+      setChamberRooms((prev) =>
+        prev.map((r) => {
+          if (r.id !== activeChamberRoom.id) return r;
+          const existing = r.participants ?? [];
+          const existingUids = new Set(r.participantUids ?? existing.map((p) => p.uid));
+          const added = membersToAdd.filter((m) => !existingUids.has(m.uid));
+          const nextParticipants = [...existing, ...added];
+          return {
+            ...r,
+            participants: nextParticipants,
+            participantUids: nextParticipants.map((p) => p.uid),
+          };
+        })
+      );
+      setSelectedMembersToAdd([]);
+      setAddChamberMemberSearch("");
+      setAddChamberMemberOpen(false);
+      setSettingsNotice(`Added ${membersToAdd.length} member${membersToAdd.length > 1 ? "s" : ""} to this chamber.`);
+    } catch (err) {
+      setSettingsNotice(
+        formatDiscussionError(err, "Failed to add members to chamber.")
+      );
+    } finally {
+      setAddingChamberMembers(false);
+    }
+  };
+
+  const handleRemoveParticipantFromChamber = async (targetUid: string) => {
+    if (!activeChamberRoom || removingChamberUid) return;
+    setRemovingChamberUid(targetUid);
+    setSettingsNotice(null);
+    try {
+      await removeParticipantFromChamberRoom({
+        roomId: activeChamberRoom.id,
+        targetUid,
+      });
+      setChamberRooms((prev) =>
+        prev.map((r) => {
+          if (r.id !== activeChamberRoom.id) return r;
+          const nextParticipants = (r.participants ?? []).filter(
+            (p) => p.uid !== targetUid
+          );
+          return {
+            ...r,
+            participants: nextParticipants,
+            participantUids: (r.participantUids ?? []).filter((u) => u !== targetUid),
+            adminUids: (r.adminUids ?? []).filter((u) => u !== targetUid),
+          };
+        })
+      );
+      setSettingsNotice("Member removed from chamber.");
+    } catch (err) {
+      setSettingsNotice(
+        formatDiscussionError(err, "Failed to remove member from chamber.")
+      );
+    } finally {
+      setRemovingChamberUid(null);
     }
   };
 
@@ -4600,6 +4792,8 @@ export function DiscussionsView({
       };
     }
     if (activeChamberRoom) {
+      const isStandingChamber = activeChamberRoom.id === DEFAULT_CHAMBER_ROOM_ID;
+      const memberCount = chamberParticipantsList.length;
       return {
         kind: "chamber" as const,
         isDm: false,
@@ -4610,8 +4804,10 @@ export function DiscussionsView({
         subjectRole: undefined,
         title: activeChamberRoom.title,
         subtitle: activeChamberRoom.adminsOnly
-          ? "Members & Founders Chamber · Admins Only Broadcast"
-          : "Members & Founders Exclusive Chamber · Hidden from Readers",
+          ? `${isStandingChamber ? "Standing Chamber" : `${memberCount} ${memberCount === 1 ? "member" : "members"}`} · Admins Only Broadcast`
+          : isStandingChamber
+            ? "Members & Founders Exclusive Chamber · Hidden from Readers"
+            : `${memberCount} ${memberCount === 1 ? "member" : "members"} · Private Chamber`,
         avatarUrl: activeChamberRoom.avatarUrl,
         canDelete:
           activeChamberRoom.id !== DEFAULT_CHAMBER_ROOM_ID && isCurrentUserAdmin,
@@ -4629,9 +4825,9 @@ export function DiscussionsView({
         subjectCountry: creatorLive?.country || activeThread.creatorCountry,
         subjectRole: creatorLive?.role,
         title: activeThread.title,
-        subtitle: `${activeThread.category} · ${activeThread.replyCount} ${
-          activeThread.replyCount === 1 ? "reply" : "replies"
-        }${activeThread.adminsOnly ? " · Admins Only" : ""}`,
+        subtitle: `${activeThread.category}${
+          activeThread.adminsOnly ? " · Admins Only" : ""
+        }`,
         avatarUrl: creatorLive?.avatarUrl,
         canDelete: activeThread.creatorUid === profile.uid || profile.role === "founder",
         isCreator: isCurrentUserAdmin,
@@ -4642,6 +4838,7 @@ export function DiscussionsView({
     profile,
     activePrivateChat,
     activeChamberRoom,
+    chamberParticipantsList.length,
     activeThread,
     memberMap,
     presenceNowTick,
@@ -4662,7 +4859,12 @@ export function DiscussionsView({
     id: string
   ): boolean => {
     if (kind === "public") return true;
-    if (kind === "chamber") return chamberEligibleCount > 20;
+    if (kind === "chamber") {
+      if (id === DEFAULT_CHAMBER_ROOM_ID) return chamberEligibleCount > 20;
+      const room = visibleChamberRooms.find((r) => r.id === id);
+      const count = room?.participantUids?.length ?? room?.participants?.length ?? 1;
+      return count > 20;
+    }
     const chat = privateChats.find((c) => c.id === id);
     return Boolean(chat && chat.kind === "group" && chat.participants.length > 20);
   };
@@ -4670,13 +4872,23 @@ export function DiscussionsView({
   const isVoiceChatOnlyRoom = useMemo(() => {
     if (!activeRoom) return false;
     if (activeRoom.kind === "public") return true;
-    if (activeRoom.kind === "chamber") return chamberEligibleCount > 20;
+    if (activeRoom.kind === "chamber") {
+      if (activeRoom.id === DEFAULT_CHAMBER_ROOM_ID) {
+        return chamberEligibleCount > 20;
+      }
+      return chamberParticipantsList.length > 20;
+    }
     return Boolean(
       activePrivateChat &&
         activePrivateChat.kind === "group" &&
         activePrivateChat.participants.length > 20
     );
-  }, [activeRoom, activePrivateChat, chamberEligibleCount]);
+  }, [
+    activeRoom,
+    activePrivateChat,
+    chamberEligibleCount,
+    chamberParticipantsList.length,
+  ]);
 
   const activePinnedMessage =
     activePrivateChat?.pinnedMessage ??
@@ -5156,6 +5368,9 @@ export function DiscussionsView({
     setInfoEncryptionOpen(false);
     setInfoDisappearingOpen(false);
     setInfoMoreMenuOpen(false);
+    setAddChamberMemberOpen(false);
+    setAddChamberMemberSearch("");
+    setSelectedMembersToAdd([]);
     setSettingsOpen(true);
   };
 
@@ -5744,28 +5959,6 @@ export function DiscussionsView({
                     Unread
                   </button>
                 </div>
-
-                {railFilter === "all" && !showArchivedRail && (
-                  <div className="flex overflow-x-auto gap-1.5 pb-0.5">
-                    {DISCUSSION_CATEGORIES.map((cat) => {
-                      const active = selectedCategory === cat;
-                      return (
-                        <button
-                          key={cat}
-                          type="button"
-                          onClick={() => setSelectedCategory(cat)}
-                          className={`px-2.5 py-1 text-[11px] rounded-lg border cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
-                            active
-                              ? "bg-white text-black border-white font-semibold"
-                              : "bg-transparent border-neutral-800 text-neutral-400 hover:border-neutral-600 hover:text-white"
-                          }`}
-                        >
-                          {cat}
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
               </div>
 
               {(threadsError || privateError || chamberError) && (
@@ -5943,12 +6136,6 @@ export function DiscussionsView({
                               </span>
                               <span className="inline-flex items-center gap-1.5 text-[11px] font-mono tabular-nums text-neutral-400 shrink-0">
                                 {room.updatedAtLabel}
-                                {isRoomUnread("chamber", room.id, room.updatedAtMs, room.replyCount) && (
-                                  <span
-                                    title="Unread messages"
-                                    className="w-2 h-2 rounded-full bg-white shrink-0"
-                                  />
-                                )}
                               </span>
                             </div>
 
@@ -6144,12 +6331,6 @@ export function DiscussionsView({
                               </span>
                               <span className="inline-flex items-center gap-1.5 text-[11px] font-mono tabular-nums text-neutral-400 shrink-0">
                                 {chat.updatedAtLabel}
-                                {isRoomUnread("private", chat.id, chat.updatedAtMs, chat.replyCount) && (
-                                  <span
-                                    title="Unread messages"
-                                    className="w-2 h-2 rounded-full bg-white shrink-0"
-                                  />
-                                )}
                               </span>
                             </div>
 
@@ -6299,12 +6480,6 @@ export function DiscussionsView({
                             </span>
                             <span className="inline-flex items-center gap-1.5 text-[11px] font-mono tabular-nums text-neutral-400 shrink-0">
                               {thread.updatedAtLabel}
-                              {isRoomUnread("public", thread.id, thread.updatedAtMs, thread.replyCount) && (
-                                <span
-                                  title="Unread messages"
-                                  className="w-2 h-2 rounded-full bg-white shrink-0"
-                                />
-                              )}
                             </span>
                           </div>
 
@@ -6335,9 +6510,6 @@ export function DiscussionsView({
                                   <Pin className="w-3 h-3 fill-white" />
                                 </span>
                               )}
-                              <span className="px-1.5 py-0.5 rounded-full bg-neutral-900 border border-neutral-800 text-[10px] font-mono tabular-nums text-neutral-300">
-                                {thread.replyCount}
-                              </span>
                             </div>
                           </div>
                         </div>
@@ -6513,6 +6685,21 @@ export function DiscussionsView({
                             </button>
                           )}
 
+                        {activeRoom?.kind === "chamber" && singleSelectedMsg && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              handleSaveMessageToMemberDesk(singleSelectedMsg);
+                              clearSelection();
+                            }}
+                            aria-label="Pin to Member Desk"
+                            title="Pin to Member Desk"
+                            className="w-9 h-9 rounded-full text-neutral-200 hover:bg-neutral-800 hover:text-white inline-flex items-center justify-center cursor-pointer transition-colors"
+                          >
+                            <Bookmark className="w-4 h-4" />
+                          </button>
+                        )}
+
                         <button
                           type="button"
                           onClick={() => setSelectionMoreOpen((o) => !o)}
@@ -6566,6 +6753,20 @@ export function DiscussionsView({
                                 >
                                   <Copy className="w-3.5 h-3.5 text-neutral-400" />
                                   <span>Copy</span>
+                                </button>
+                              )}
+                              {activeRoom?.kind === "chamber" && singleSelectedMsg && (
+                                <button
+                                  type="button"
+                                  role="menuitem"
+                                  onClick={() => {
+                                    handleSaveMessageToMemberDesk(singleSelectedMsg);
+                                    clearSelection();
+                                  }}
+                                  className="w-full text-left px-4 py-2.5 hover:bg-neutral-800 flex items-center gap-2.5 cursor-pointer text-white font-medium"
+                                >
+                                  <Bookmark className="w-3.5 h-3.5 text-neutral-300" />
+                                  <span>Pin to Member Desk</span>
                                 </button>
                               )}
                               <button
@@ -6878,6 +7079,20 @@ export function DiscussionsView({
                         </>
                       )}
 
+                      {activeRoom?.kind === "chamber" && (
+                        <button
+                          type="button"
+                          onClick={() => setChamberDeskOpen(true)}
+                          aria-label="Open Member Desk"
+                          title="Member Desk (Saved Quotes, Notes & Authorities)"
+                          className="min-h-[34px] px-2.5 sm:px-3 rounded-full border border-neutral-700 bg-neutral-900/90 text-neutral-200 hover:text-white hover:border-white text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors shrink-0"
+                        >
+                          <Bookmark className="w-3.5 h-3.5 text-white" />
+                          <span className="sm:hidden">Desk</span>
+                          <span className="hidden sm:inline">Member Desk</span>
+                        </button>
+                      )}
+
                       <button
                         type="button"
                         onClick={() => {
@@ -6954,6 +7169,20 @@ export function DiscussionsView({
                                     : "Room info"}
                               </span>
                             </button>
+                            {activeRoom?.kind === "chamber" && (
+                              <button
+                                type="button"
+                                role="menuitem"
+                                onClick={() => {
+                                  setChatMenuOpen(false);
+                                  setChamberDeskOpen(true);
+                                }}
+                                className="w-full text-left px-4 py-2.5 hover:bg-neutral-800 flex items-center gap-2.5 cursor-pointer"
+                              >
+                                <Bookmark className="w-3.5 h-3.5 text-neutral-400" />
+                                <span>Member Desk</span>
+                              </button>
+                            )}
                             <button
                               type="button"
                               role="menuitem"
@@ -10285,13 +10514,104 @@ export function DiscussionsView({
                 </label>
                 <textarea
                   id="chamber-desc"
-                  rows={3}
+                  rows={2}
                   value={newChamberDesc}
                   onChange={(e) => setNewChamberDesc(e.target.value)}
                   placeholder="Optional note for confirmed Members & Founders..."
                   maxLength={400}
                   className="w-full px-3.5 py-2.5 text-sm bg-neutral-900 border border-neutral-700 rounded-xl text-white placeholder:text-neutral-500 focus:outline-none focus:border-white"
                 />
+              </div>
+
+              {/* Member Selection for Custom Chamber */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="block text-xs font-medium text-neutral-300">
+                    Add Members to Chamber ({chamberSelectedMembers.length} selected)
+                  </label>
+                  <span className="text-[10px] font-mono text-neutral-400">
+                    Creator picks participants
+                  </span>
+                </div>
+                <p className="text-[11px] text-neutral-400 leading-normal">
+                  Select which verified Members &amp; Founders to add to this room. Members are not automatically added unless chosen by the creator.
+                </p>
+
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-neutral-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={chamberMemberSearch}
+                    onChange={(e) => setChamberMemberSearch(e.target.value)}
+                    placeholder="Search confirmed members & founders…"
+                    className="w-full pl-9 pr-3 py-2 text-xs bg-neutral-900 border border-neutral-700 rounded-xl text-white placeholder:text-neutral-500 focus:outline-none focus:border-white"
+                  />
+                </div>
+
+                <div className="max-h-44 overflow-y-auto divide-y divide-neutral-900 rounded-xl border border-neutral-800 bg-black/60 p-1">
+                  {memberDirectory
+                    .filter(
+                      (m) =>
+                        (m.role === "founder" || m.role === "member") &&
+                        m.uid !== profile?.uid
+                    )
+                    .filter((m) => {
+                      if (!chamberMemberSearch.trim()) return true;
+                      const q = chamberMemberSearch.trim().toLowerCase();
+                      return (
+                        m.displayName.toLowerCase().includes(q) ||
+                        m.lawLevel.toLowerCase().includes(q) ||
+                        (m.country ?? "").toLowerCase().includes(q)
+                      );
+                    })
+                    .map((m) => {
+                      const isSelected = chamberSelectedMembers.some(
+                        (p) => p.uid === m.uid
+                      );
+                      return (
+                        <label
+                          key={m.uid}
+                          className="px-3 py-2 flex items-center justify-between gap-2 text-xs hover:bg-neutral-900/60 cursor-pointer rounded-lg transition-colors"
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <input
+                              type="checkbox"
+                              checked={isSelected}
+                              onChange={(e) => {
+                                if (e.target.checked) {
+                                  setChamberSelectedMembers((prev) => [...prev, m]);
+                                } else {
+                                  setChamberSelectedMembers((prev) =>
+                                    prev.filter((p) => p.uid !== m.uid)
+                                  );
+                                }
+                              }}
+                              className="accent-white w-4 h-4 rounded shrink-0 cursor-pointer"
+                            />
+                            <MemberAvatar
+                              name={m.displayName}
+                              avatarUrl={m.avatarUrl}
+                              size="sm"
+                            />
+                            <div className="min-w-0">
+                              <p className="text-white font-medium truncate">
+                                {m.displayName}
+                              </p>
+                              <p className="text-[10px] text-neutral-400 truncate">
+                                {m.role === "founder" ? "Founder · " : ""}
+                                {m.lawLevel} {m.country ? `· ${m.country}` : ""}
+                              </p>
+                            </div>
+                          </div>
+                          {isSelected && (
+                            <span className="text-[10px] font-mono text-white font-semibold">
+                              Added
+                            </span>
+                          )}
+                        </label>
+                      );
+                    })}
+                </div>
               </div>
 
               {chamberModalError && (
@@ -10711,8 +11031,11 @@ export function DiscussionsView({
                   </button>
                 );
               })}
-              {chamberRooms.map((room) => {
-                const voiceOnly = chamberEligibleCount > 20;
+              {visibleChamberRooms.map((room) => {
+                const voiceOnly =
+                  room.id === DEFAULT_CHAMBER_ROOM_ID
+                    ? chamberEligibleCount > 20
+                    : (room.participantUids?.length ?? room.participants?.length ?? 1) > 20;
                 const effMode = voiceOnly ? "audio" : callDialerMode;
                 return (
                   <button
@@ -11321,8 +11644,7 @@ export function DiscussionsView({
                         <span className="font-medium text-neutral-200">
                           Media, links, and docs
                         </span>
-                        <span className="font-mono text-[11px] text-neutral-400 inline-flex items-center gap-1 tabular-nums">
-                          <span>{roomMediaAttachments.length + roomExtractedLinks.length}</span>
+                        <span className="font-mono text-[11px] text-neutral-400 inline-flex items-center gap-1">
                           <ChevronRight className="w-3.5 h-3.5" />
                         </span>
                       </div>
@@ -11407,7 +11729,7 @@ export function DiscussionsView({
                             </div>
                             <div className="p-2.5 rounded-xl bg-neutral-900/70 border border-neutral-800">
                               <p className="text-[10px] font-mono uppercase text-neutral-400">
-                                Media ({roomStorageStats.visualCount})
+                                Media
                               </p>
                               <p className="text-white font-semibold tabular-nums mt-0.5">
                                 {formatFileSize(roomStorageStats.visualBytes)}
@@ -11415,7 +11737,7 @@ export function DiscussionsView({
                             </div>
                             <div className="p-2.5 rounded-xl bg-neutral-900/70 border border-neutral-800">
                               <p className="text-[10px] font-mono uppercase text-neutral-400">
-                                Docs ({roomStorageStats.docAudioCount})
+                                Docs
                               </p>
                               <p className="text-white font-semibold tabular-nums mt-0.5">
                                 {formatFileSize(roomStorageStats.docAudioBytes)}
@@ -11872,11 +12194,6 @@ export function DiscussionsView({
                       }`}
                     >
                       <span>Media, Links &amp; Docs</span>
-                      {roomMediaAttachments.length + roomExtractedLinks.length > 0 && (
-                        <span className="ml-1 text-[10px] text-neutral-400 tabular-nums">
-                          ({roomMediaAttachments.length + roomExtractedLinks.length})
-                        </span>
-                      )}
                       {infoModalTab === "media" && (
                         <span className="absolute bottom-0 left-2 right-2 h-0.5 bg-white rounded-full" />
                       )}
@@ -11908,7 +12225,11 @@ export function DiscussionsView({
                       {activePrivateChat
                         ? `${activePrivateChat.participants.length} members`
                         : activeChamberRoom
-                          ? "Chamber Directory"
+                          ? activeChamberRoom.id === DEFAULT_CHAMBER_ROOM_ID
+                            ? "Standing Chamber Directory"
+                            : `${chamberParticipantsList.length} ${
+                                chamberParticipantsList.length === 1 ? "member" : "members"
+                              }`
                           : "Participants"}
                     </p>
                     <div className="relative flex-1 max-w-xs">
@@ -12168,9 +12489,129 @@ export function DiscussionsView({
                     </div>
                   )}
 
-                  {/* Chamber Room Member Directory + Side Chat & Context Sharing */}
+                  {/* Chamber Room Member Directory + Participant Management + Side Chat */}
                   {activeChamberRoom && (
                     <div className="space-y-3">
+                      {activeChamberRoom.id !== DEFAULT_CHAMBER_ROOM_ID && isCurrentUserAdmin && (
+                        <div className="space-y-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setAddChamberMemberOpen((p) => !p);
+                              setAddChamberMemberSearch("");
+                              setSelectedMembersToAdd([]);
+                            }}
+                            className="w-full p-2.5 rounded-xl bg-neutral-900/60 border border-neutral-800 hover:border-white flex items-center gap-3 cursor-pointer transition-colors text-left"
+                          >
+                            <div className="w-9 h-9 rounded-full bg-white text-black flex items-center justify-center shrink-0">
+                              <UserPlus className="w-4 h-4" />
+                            </div>
+                            <div className="min-w-0">
+                              <p className="text-xs font-semibold text-white">
+                                {addChamberMemberOpen ? "Close Member Picker" : "Add Members to Chamber"}
+                              </p>
+                              <p className="text-[10px] text-neutral-400">
+                                Explicitly add verified Members &amp; Founders to this room
+                              </p>
+                            </div>
+                          </button>
+
+                          {addChamberMemberOpen && (() => {
+                            const existingUids = new Set(
+                              chamberParticipantsList.map((p) => p.uid)
+                            );
+                            const availableCandidates = memberDirectory
+                              .filter(
+                                (m) =>
+                                  (m.role === "founder" || m.role === "member") &&
+                                  !existingUids.has(m.uid)
+                              )
+                              .filter((m) => {
+                                if (!addChamberMemberSearch.trim()) return true;
+                                const q = addChamberMemberSearch.trim().toLowerCase();
+                                return (
+                                  m.displayName.toLowerCase().includes(q) ||
+                                  m.lawLevel.toLowerCase().includes(q) ||
+                                  (m.country ?? "").toLowerCase().includes(q)
+                                );
+                              });
+                            return (
+                              <div className="p-3 rounded-xl bg-neutral-900 border border-neutral-800 space-y-2.5">
+                                <input
+                                  type="text"
+                                  value={addChamberMemberSearch}
+                                  onChange={(e) => setAddChamberMemberSearch(e.target.value)}
+                                  placeholder="Search Members & Founders to add..."
+                                  className="w-full px-3 py-1.5 text-xs bg-black border border-neutral-700 rounded-lg text-white placeholder:text-neutral-500 focus:outline-none focus:border-white"
+                                />
+                                <div className="max-h-40 overflow-y-auto divide-y divide-neutral-800 rounded-lg border border-neutral-800 bg-black">
+                                  {availableCandidates.length === 0 ? (
+                                    <p className="p-3 text-[11px] text-neutral-500 text-center">
+                                      No eligible members left to add.
+                                    </p>
+                                  ) : (
+                                    availableCandidates.map((candidate) => {
+                                      const checked = selectedMembersToAdd.some(
+                                        (s) => s.uid === candidate.uid
+                                      );
+                                      return (
+                                        <label
+                                          key={`ch-add-${candidate.uid}`}
+                                          className="px-3 py-2 flex items-center justify-between gap-2 text-xs hover:bg-neutral-900 cursor-pointer"
+                                        >
+                                          <div className="flex items-center gap-2 min-w-0">
+                                            <input
+                                              type="checkbox"
+                                              checked={checked}
+                                              onChange={(e) => {
+                                                if (e.target.checked) {
+                                                  setSelectedMembersToAdd((prev) => [...prev, candidate]);
+                                                } else {
+                                                  setSelectedMembersToAdd((prev) =>
+                                                    prev.filter((s) => s.uid !== candidate.uid)
+                                                  );
+                                                }
+                                              }}
+                                              className="w-3.5 h-3.5 accent-white cursor-pointer shrink-0"
+                                            />
+                                            <MemberAvatar
+                                              name={candidate.displayName}
+                                              avatarUrl={candidate.avatarUrl}
+                                              size="xs"
+                                            />
+                                            <div className="min-w-0">
+                                              <p className="text-white font-medium truncate">
+                                                {candidate.displayName}
+                                              </p>
+                                              <p className="text-[10px] text-neutral-400 truncate">
+                                                {candidate.role === "founder" ? "Founder · " : ""}
+                                                {candidate.lawLevel}
+                                              </p>
+                                            </div>
+                                          </div>
+                                        </label>
+                                      );
+                                    })
+                                  )}
+                                </div>
+                                <div className="flex items-center justify-end gap-2">
+                                  <button
+                                    type="button"
+                                    disabled={selectedMembersToAdd.length === 0 || addingChamberMembers}
+                                    onClick={() => void handleAddParticipantsToChamber()}
+                                    className="px-3.5 py-1.5 rounded-full bg-white text-black text-[11px] font-semibold hover:bg-neutral-200 disabled:opacity-40 cursor-pointer"
+                                  >
+                                    {addingChamberMembers
+                                      ? "Adding..."
+                                      : `Add Selected (${selectedMembersToAdd.length})`}
+                                  </button>
+                                </div>
+                              </div>
+                            );
+                          })()}
+                        </div>
+                      )}
+
                       <div className="p-3 rounded-xl bg-neutral-900/70 border border-neutral-800 space-y-2.5">
                         <div className="flex items-center justify-between gap-2">
                           <div>
@@ -12207,12 +12648,8 @@ export function DiscussionsView({
                               />
                             )}
                             <div className="max-h-36 overflow-y-auto divide-y divide-neutral-800 rounded-lg border border-neutral-800 bg-black">
-                              {memberDirectory
-                                .filter(
-                                  (m) =>
-                                    (m.role === "founder" || m.role === "member") &&
-                                    m.uid !== profile.uid
-                                )
+                              {chamberParticipantsList
+                                .filter((m) => m.uid !== profile.uid)
                                 .map((m) => {
                                   const checked = sideChatMemberUids.includes(m.uid);
                                   return (
@@ -12254,8 +12691,7 @@ export function DiscussionsView({
                       </div>
 
                       <div className="divide-y divide-neutral-900 border border-neutral-800 rounded-xl bg-neutral-950 overflow-hidden">
-                        {memberDirectory
-                          .filter((m) => m.role === "founder" || m.role === "member")
+                        {chamberParticipantsList
                           .filter((m) => {
                             if (!memberFilterQuery.trim()) return true;
                             const q = memberFilterQuery.trim().toLowerCase();
@@ -12272,6 +12708,12 @@ export function DiscussionsView({
                               isCurrentUserAdmin &&
                               !mIsFounder &&
                               m.uid !== profile.uid;
+                            const canRemoveChamberPeer =
+                              activeChamberRoom.id !== DEFAULT_CHAMBER_ROOM_ID &&
+                              isCurrentUserAdmin &&
+                              m.uid !== activeChamberRoom.creatorUid &&
+                              m.uid !== profile.uid &&
+                              (!mIsFounder || profile.role === "founder");
                             return (
                               <div
                                 key={m.uid}
@@ -12306,6 +12748,12 @@ export function DiscussionsView({
                                           (You)
                                         </span>
                                       )}
+                                      {m.uid === activeChamberRoom.creatorUid &&
+                                        activeChamberRoom.id !== DEFAULT_CHAMBER_ROOM_ID && (
+                                          <span className="text-[10px] text-neutral-400">
+                                            · Creator
+                                          </span>
+                                        )}
                                     </div>
                                     <p className="text-[10px] text-neutral-400 truncate">
                                       {m.lawLevel} · {m.country}
@@ -12360,6 +12808,19 @@ export function DiscussionsView({
                                           : "Make Admin"}
                                     </button>
                                   )}
+
+                                  {canRemoveChamberPeer && (
+                                    <button
+                                      type="button"
+                                      disabled={removingChamberUid === m.uid}
+                                      onClick={() => void handleRemoveParticipantFromChamber(m.uid)}
+                                      aria-label={`Remove ${m.displayName} from chamber`}
+                                      title={`Remove ${m.displayName}`}
+                                      className="p-1.5 rounded-full border border-neutral-800 text-neutral-400 hover:text-white hover:border-neutral-600 cursor-pointer disabled:opacity-40"
+                                    >
+                                      <UserMinus className="w-3.5 h-3.5" />
+                                    </button>
+                                  )}
                                 </div>
                               </div>
                             );
@@ -12394,10 +12855,10 @@ export function DiscussionsView({
                     <div className="flex items-center gap-1.5 overflow-x-auto pb-1 text-xs">
                       {(
                         [
-                          { id: "all" as const, label: `All (${totalItemsCount})` },
-                          { id: "media" as const, label: `Media (${visualItems.length})` },
-                          { id: "docs" as const, label: `Docs (${docItems.length})` },
-                          { id: "links" as const, label: `Links (${linksTotalCount})` },
+                          { id: "all" as const, label: "All" },
+                          { id: "media" as const, label: "Media" },
+                          { id: "docs" as const, label: "Docs" },
+                          { id: "links" as const, label: "Links" },
                         ] as const
                       ).map((chip) => (
                         <button
@@ -12450,7 +12911,7 @@ export function DiscussionsView({
                             <div className="space-y-2">
                               {mediaTabFilter === "all" && (
                                 <p className="text-[10px] font-mono uppercase tracking-wider text-neutral-400">
-                                  Photos &amp; Videos ({visualItems.length})
+                                  Photos &amp; Videos
                                 </p>
                               )}
                               <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
@@ -12502,7 +12963,7 @@ export function DiscussionsView({
                             <div className="space-y-2">
                               {mediaTabFilter === "all" && (
                                 <p className="text-[10px] font-mono uppercase tracking-wider text-neutral-400">
-                                  Documents &amp; Audio ({docItems.length})
+                                  Documents &amp; Audio
                                 </p>
                               )}
                               <div className="rounded-xl border border-neutral-800 bg-black divide-y divide-neutral-900">
@@ -12582,7 +13043,7 @@ export function DiscussionsView({
                             <div className="space-y-2">
                               {mediaTabFilter === "all" && (
                                 <p className="text-[10px] font-mono uppercase tracking-wider text-neutral-400">
-                                  Links &amp; Shared Essays ({linksTotalCount})
+                                  Links &amp; Shared Essays
                                 </p>
                               )}
                               <div className="rounded-xl border border-neutral-800 bg-black divide-y divide-neutral-900">
@@ -12693,7 +13154,7 @@ export function DiscussionsView({
                           <div className="min-w-0">
                             <p className="text-sm font-medium text-white">Manage storage</p>
                             <p className="text-xs text-neutral-400 tabular-nums mt-0.5">
-                              {formatFileSize(roomStorageStats.totalBytes)} · {roomStorageStats.messageCount} messages
+                              {formatFileSize(roomStorageStats.totalBytes)}
                             </p>
                           </div>
                         </div>
@@ -12717,7 +13178,7 @@ export function DiscussionsView({
                             </div>
                             <div className="p-2.5 rounded-xl bg-neutral-900/70 border border-neutral-800">
                               <p className="text-[10px] font-mono uppercase text-neutral-400">
-                                Media ({roomStorageStats.visualCount})
+                                Media
                               </p>
                               <p className="text-white font-semibold tabular-nums mt-0.5">
                                 {formatFileSize(roomStorageStats.visualBytes)}
@@ -12725,7 +13186,7 @@ export function DiscussionsView({
                             </div>
                             <div className="p-2.5 rounded-xl bg-neutral-900/70 border border-neutral-800">
                               <p className="text-[10px] font-mono uppercase text-neutral-400">
-                                Docs ({roomStorageStats.docAudioCount})
+                                Docs
                               </p>
                               <p className="text-white font-semibold tabular-nums mt-0.5">
                                 {formatFileSize(roomStorageStats.docAudioBytes)}
@@ -12909,6 +13370,14 @@ export function DiscussionsView({
                           </span>
                         )}
                       </div>
+                      {settingsNotice && (
+                        <p
+                          role="status"
+                          className="text-xs text-white bg-neutral-900 border border-neutral-700 rounded-lg px-3 py-2"
+                        >
+                          {settingsNotice}
+                        </p>
+                      )}
                     </div>
                   )}
 
@@ -13411,13 +13880,13 @@ export function DiscussionsView({
                 </div>
               )}
 
-              {canAccessChamber && chamberRooms.length > 0 && (
+              {canAccessChamber && visibleChamberRooms.length > 0 && (
                 <div className="space-y-1.5">
                   <p className="text-[10px] font-mono uppercase tracking-wider text-neutral-400">
                     Members &amp; Founders Chamber
                   </p>
                   <div className="divide-y divide-neutral-900 border border-neutral-800 rounded-xl bg-black">
-                    {chamberRooms.map((room) => {
+                    {visibleChamberRooms.map((room) => {
                       const targetKey = `chamber:${room.id}`;
                       const isChecked = forwardSelectedTargets.some(
                         (t) => t.kind === "chamber" && t.id === room.id
@@ -14423,6 +14892,31 @@ export function DiscussionsView({
         }
         onClose={() => setQrInviteOpen(false)}
       />
+
+      {activeChamberRoom && (
+        <ChamberMemberDesk
+          open={chamberDeskOpen}
+          chamberId={activeChamberRoom.id}
+          chamberTitle={activeChamberRoom.title}
+          profile={profile}
+          articles={articles}
+          onClose={() => setChamberDeskOpen(false)}
+          onJumpToMessage={(messageId) => {
+            setChamberDeskOpen(false);
+            scrollToMessage(messageId);
+          }}
+          onCiteInChamber={(citationText) => {
+            setChamberDeskOpen(false);
+            setReplyText((prev) =>
+              prev.trim() ? `${prev}\n${citationText}` : citationText
+            );
+          }}
+          onOpenArticleInReader={(articleId) => {
+            setChamberDeskOpen(false);
+            onOpenArticle?.(articleId);
+          }}
+        />
+      )}
     </div>
   );
 }

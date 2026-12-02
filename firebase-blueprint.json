@@ -585,6 +585,8 @@
         "creatorUid": { "type": "string" },
         "creatorName": { "type": "string" },
         "adminUids": { "type": "array", "items": { "type": "string" } },
+        "participantUids": { "type": "array", "items": { "type": "string" } },
+        "participants": { "type": "array", "items": { "type": "object" } },
         "adminsOnly": { "type": "boolean" },
         "editSettingsAdminsOnly": { "type": "boolean" },
         "replyCount": { "type": "integer" },

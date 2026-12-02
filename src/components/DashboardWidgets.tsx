@@ -58,6 +58,16 @@ interface DashboardWidgetsProps {
   onOpenShelf?: (subTab?: "saved" | "endorsed" | "queued" | "notes") => void;
 }
 
+const WIDGETS_EXPANDED_STORAGE_KEY = "tjr_widgets_expanded_v1";
+
+function readWidgetsExpanded(): boolean {
+  try {
+    return localStorage.getItem(WIDGETS_EXPANDED_STORAGE_KEY) === "true";
+  } catch {
+    return false;
+  }
+}
+
 export function DashboardWidgets({
   todayStudySeconds,
   dailyGoalMinutes,
@@ -79,6 +89,7 @@ export function DashboardWidgets({
   const [pinnedWidgets, setPinnedWidgets] = useState<DashboardWidgetId[]>(() =>
     readPinnedWidgets()
   );
+  const [expanded, setExpanded] = useState<boolean>(() => readWidgetsExpanded());
   const [customizing, setCustomizing] = useState(false);
 
   useEffect(() => {
@@ -91,6 +102,17 @@ export function DashboardWidgets({
       // ignore storage quota errors
     }
   }, [pinnedWidgets]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        WIDGETS_EXPANDED_STORAGE_KEY,
+        expanded ? "true" : "false"
+      );
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [expanded]);
 
   const toggleWidget = (id: DashboardWidgetId) => {
     setPinnedWidgets((prev) =>
@@ -106,32 +128,60 @@ export function DashboardWidgets({
 
   return (
     <section aria-label="Study widgets" className="space-y-3 w-full min-w-0">
-      {/* Compact Widget Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
-        <div className="flex items-center gap-2 text-[11px] font-mono uppercase tracking-wider text-neutral-400">
-          <span>Study Widgets</span>
-          <span aria-hidden="true">·</span>
-          <span className="tabular-nums">
-            {pinnedWidgets.length}/{ALL_WIDGETS.length} pinned
+      {/* Compact Study Status Strip */}
+      <div className="px-3.5 py-2.5 rounded-xl border border-neutral-800 bg-neutral-950 flex flex-wrap items-center justify-between gap-2.5 min-w-0">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-neutral-300 min-w-0">
+          <span className="font-mono text-[10px] uppercase tracking-wider text-neutral-400">
+            Study Pulse
+          </span>
+          <span className="tabular-nums font-medium text-white">
+            {todayMinutes}m / {dailyGoalMinutes}m ({goalPct}%)
+          </span>
+          <span aria-hidden="true" className="text-neutral-600">·</span>
+          <span className="inline-flex items-center gap-1 tabular-nums text-neutral-300">
+            <Flame className="w-3.5 h-3.5 text-white shrink-0" />
+            <span>{currentStreakDays}d streak</span>
+          </span>
+          <span aria-hidden="true" className="hidden sm:inline text-neutral-600">·</span>
+          <span className="hidden sm:inline tabular-nums text-neutral-400">
+            {bookmarkedCount} saved · {notesCount} notes
           </span>
         </div>
 
-        <button
-          type="button"
-          onClick={() => setCustomizing((prev) => !prev)}
-          aria-expanded={customizing}
-          className={`min-h-[32px] px-3 py-1 rounded-full border text-[11px] font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
-            customizing
-              ? "bg-white text-black border-white font-semibold"
-              : "border-neutral-800 bg-neutral-950 text-neutral-300 hover:border-white hover:text-white"
-          }`}
-        >
-          <SlidersHorizontal className="w-3 h-3" />
-          <span>{customizing ? "Done" : "Customize Widgets"}</span>
-        </button>
+        <div className="flex items-center gap-2 shrink-0">
+          {expanded && (
+            <button
+              type="button"
+              onClick={() => setCustomizing((prev) => !prev)}
+              aria-expanded={customizing}
+              className={`min-h-[34px] px-3 py-1 rounded-full border text-[11px] font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
+                customizing
+                  ? "bg-white text-black border-white font-semibold"
+                  : "border-neutral-800 bg-black text-neutral-300 hover:border-white hover:text-white"
+              }`}
+            >
+              <SlidersHorizontal className="w-3 h-3" />
+              <span>{customizing ? "Done" : "Customize"}</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              setExpanded((prev) => {
+                const next = !prev;
+                if (!next) setCustomizing(false);
+                return next;
+              });
+            }}
+            aria-expanded={expanded}
+            className="min-h-[34px] px-3 py-1 rounded-full border border-neutral-800 bg-black text-neutral-200 hover:border-white hover:text-white text-[11px] font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0"
+          >
+            <span>{expanded ? "Hide Study Tools" : "Study Tools"}</span>
+          </button>
+        </div>
       </div>
 
-      {customizing && (
+      {expanded && customizing && (
         <div className="p-3 rounded-xl border border-neutral-800 bg-neutral-950 flex flex-wrap items-center gap-2">
           <span className="text-[11px] text-neutral-400 mr-1">
             Show on dashboard:
@@ -158,7 +208,7 @@ export function DashboardWidgets({
         </div>
       )}
 
-      {pinnedWidgets.length > 0 && (
+      {expanded && pinnedWidgets.length > 0 && (
         <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5 min-w-0">
           {/* 1. Daily Study Goal & Streak Widget */}
           {pinnedWidgets.includes("study-goal") && (

@@ -1,6 +1,5 @@
 {
-  "name": "The Juris Review",
-  "description": "A scholarly legal reading journal and AI-assisted case study companion for law students.",
+  "description": "Where the conversation becomes literature. | Dissecting the law, one publication at a time. | An annex of The Learned Conversation",
   "requestFramePermissions": ["microphone", "camera"],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

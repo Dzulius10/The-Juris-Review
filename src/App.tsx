@@ -4,6 +4,7 @@ import { deleteUser, onAuthStateChanged } from "firebase/auth";
 import { Phone, PhoneIncoming, PhoneOff, Video, Volume2, VolumeX } from "lucide-react";
 import { tjrLogoUrl } from "./assets/media";
 import { AccountSuspendedScreen } from "./components/AccountSuspendedScreen";
+import { AboutView } from "./components/AboutView";
 import { AskAIView } from "./components/AskAIView";
 import { AuthView } from "./components/AuthView";
 import { AuthorCardModal } from "./components/AuthorCardModal";
@@ -502,7 +503,10 @@ export default function App() {
         if (resolvedProfile.role === "founder" && pendingIntent !== null) {
           setActiveTab("founder");
           setActiveArticleId(null);
-        } else if (resolvedProfile.role !== "founder") {
+        } else if (
+          resolvedProfile.role !== "founder" &&
+          resolvedProfile.role !== "member"
+        ) {
           setActiveTab((prev) =>
             prev === "founder" || prev === "account" ? "issue" : prev
           );
@@ -989,6 +993,7 @@ export default function App() {
         "discussions",
         "calls",
         "channels",
+        "about",
         "account",
       ].includes(viewParam)
     ) {
@@ -2470,7 +2475,7 @@ export default function App() {
               onSelectTab={handleSelectTab}
               onStartPrivateChat={handleStartPrivateChatFromFounder}
             />
-          ) : activeTab === "founder" && profile?.role === "founder" ? (
+          ) : activeTab === "founder" && (profile?.role === "founder" || profile?.role === "member") ? (
             <FounderView
               profile={profile}
               articlesCount={allArticles.length}
@@ -2484,6 +2489,16 @@ export default function App() {
             />
           ) : activeTab === "channels" ? (
             <ChannelsView onBack={() => handleSelectTab("issue")} />
+          ) : activeTab === "about" ? (
+            <AboutView
+              profile={profile}
+              articlesCount={allArticles.length}
+              onBack={() => handleSelectTab("issue")}
+              onSelectTab={handleSelectTab}
+              onOpenImport={() => setImportOpen(true)}
+              onOpenSummarizer={() => setSummarizerOpen(true)}
+              onOpenPublishEssay={() => setPublishOpen(true)}
+            />
           ) : activeTab === "account" ? (
             <AuthView
               profile={profile}

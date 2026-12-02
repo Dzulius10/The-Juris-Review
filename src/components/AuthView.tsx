@@ -802,16 +802,19 @@ export function AuthView({
               </div>
 
               <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
-                {profile.role === "founder" && onOpenFounderDesk && (
-                  <button
-                    type="button"
-                    onClick={onOpenFounderDesk}
-                    className="px-4 py-2 text-xs font-semibold rounded-full bg-black text-white dark:bg-white dark:text-black hover:opacity-85 inline-flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <Crown className="w-3.5 h-3.5" />
-                    <span>Founder Desk</span>
-                  </button>
-                )}
+                {(profile.role === "founder" || profile.role === "member") &&
+                  onOpenFounderDesk && (
+                    <button
+                      type="button"
+                      onClick={onOpenFounderDesk}
+                      className="px-4 py-2 text-xs font-semibold rounded-full bg-black text-white dark:bg-white dark:text-black hover:opacity-85 inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Crown className="w-3.5 h-3.5" />
+                      <span>
+                        {profile.role === "founder" ? "Founder Desk" : "Member Desk"}
+                      </span>
+                    </button>
+                  )}
                 <button
                   type="button"
                   onClick={() => void onSignOut()}
@@ -1085,9 +1088,8 @@ export function AuthView({
                 <p className="font-display text-base font-semibold text-white">
                   The Juris Review · Legal Writing &amp; Review
                 </p>
-                <p className="text-xs text-neutral-400 mt-0.5">
-                  Where the conversation becomes literature · An annex of The
-                  Learned Conversation
+                <p className="text-xs text-neutral-300 font-serif italic mt-0.5">
+                  Where the conversation becomes literature. | Dissecting the law, one publication at a time. | An annex of The Learned Conversation
                 </p>
               </div>
             </div>

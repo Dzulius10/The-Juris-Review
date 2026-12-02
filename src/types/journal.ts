@@ -429,6 +429,47 @@ export interface ChamberRoomThread {
   updatedAtMs: number;
 }
 
+export interface ChamberDeskDiscussionPin {
+  id: string;
+  messageId: string;
+  senderUid: string;
+  senderName: string;
+  senderTrack?: string;
+  body: string;
+  hasAttachment?: boolean;
+  attachmentName?: string;
+  createdAtMs: number;
+  createdAtLabel: string;
+  pinnedAtMs: number;
+}
+
+export interface ChamberDeskStudyNote {
+  id: string;
+  title: string;
+  body: string;
+  createdAtMs: number;
+  updatedAtMs: number;
+}
+
+export interface ChamberDeskArticleReference {
+  id: string;
+  articleId: string;
+  title: string;
+  citation: string;
+  author: string;
+  abstract: string;
+  column?: string;
+  savedAtMs: number;
+}
+
+export interface ChamberMemberDeskData {
+  chamberId: string;
+  pinnedDiscussions: ChamberDeskDiscussionPin[];
+  notes: ChamberDeskStudyNote[];
+  referencedArticles: ChamberDeskArticleReference[];
+  updatedAtMs: number;
+}
+
 export interface ChamberUpdateItem {
   id: string;
   roomId: string;

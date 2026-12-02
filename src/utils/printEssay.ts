@@ -252,7 +252,7 @@ export function buildPrintableEssayHtml(
         <img src="${escapeHtml(logoUrl)}" alt="The Juris Review" />
         <div>
           <p class="masthead-title">The Juris Review · Legal Writing &amp; Review</p>
-          <p class="masthead-sub">Where the conversation becomes literature</p>
+          <p class="masthead-sub">Where the conversation becomes literature. | Dissecting the law, one publication at a time. | An annex of The Learned Conversation</p>
         </div>
       </div>
       <span class="masthead-sub">${escapeHtml(article.citation)}</span>
