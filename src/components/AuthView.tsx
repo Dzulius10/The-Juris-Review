@@ -337,15 +337,19 @@ export function AuthView({
       <div className="border-b border-neutral-800 bg-neutral-950">
         <div className="max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 h-14 flex items-center justify-between gap-4">
           <div className="flex items-center gap-3 min-w-0">
-            <button
-              type="button"
-              onClick={onBack}
-              className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full border border-neutral-700 text-xs font-medium text-white hover:bg-neutral-900 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
-            >
-              <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
-              <span>Back</span>
-            </button>
-            <span className="hidden sm:inline text-neutral-700">|</span>
+            {profile && (
+              <>
+                <button
+                  type="button"
+                  onClick={onBack}
+                  className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full border border-neutral-700 text-xs font-medium text-white hover:bg-neutral-900 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
+                  <span>Back</span>
+                </button>
+                <span className="hidden sm:inline text-neutral-700">|</span>
+              </>
+            )}
             {!profile && (
               <img
                 src={tjrLogoUrl}

@@ -570,7 +570,36 @@ export async function loadOrCreateUserAccount(
       resolvedRole !== storedRole ||
       (resolvedGrantId ?? "") !== (typeof data.roleGrantId === "string" ? data.roleGrantId : "");
 
+    const allowedUserKeys = new Set([
+      "uid",
+      "displayName",
+      "email",
+      "lawLevel",
+      "country",
+      "role",
+      "roleGrantId",
+      "avatarUrl",
+      "isOnline",
+      "lastSeenAtMs",
+      "dailyGoalMinutes",
+      "blockedUids",
+      "aiTier",
+      "aiTierUpdatedAtMs",
+      "bookmarkedIds",
+      "endorsedIds",
+      "queuedIds",
+      "readingProgress",
+      "studySecondsByDate",
+      "totalStudySeconds",
+      "theme",
+      "fontSize",
+      "createdAt",
+      "updatedAt",
+    ]);
+    const hasUnknownKeys = Object.keys(data).some((k) => !allowedUserKeys.has(k));
+
     const needsSchemaHeal =
+      hasUnknownKeys ||
       typeof data.uid !== "string" ||
       !data.uid.trim() ||
       typeof data.email !== "string" ||
@@ -607,19 +636,24 @@ export async function loadOrCreateUserAccount(
         typeof data.email === "string" && data.email.trim()
           ? data.email
           : profile.email;
+      const safeAvatar = sanitizeAvatarUrl(avatarUrl);
+      const boundedBookmarks = mergedBookmarks.slice(0, 200);
+      const boundedEndorsed = mergedEndorsed.slice(0, 200);
+      const boundedQueued = mergedQueued.slice(0, 200);
+      const boundedTotalSeconds = Math.max(0, Math.min(100_000_000, Math.round(totalStudySeconds)));
       const updatePayload: Record<string, unknown> = {
         uid: preservedUid,
         email: preservedEmail,
-        displayName: profile.displayName,
-        lawLevel: profile.lawLevel,
-        country: cleanCountry,
-        dailyGoalMinutes: profile.dailyGoalMinutes,
-        bookmarkedIds: mergedBookmarks,
-        endorsedIds: mergedEndorsed,
-        queuedIds: mergedQueued,
+        displayName: clampString(profile.displayName, "Reader", 80),
+        lawLevel: clampString(profile.lawLevel, "LL.B.", 60),
+        country: clampString(cleanCountry, "Worldwide", 60),
+        dailyGoalMinutes: Math.max(5, Math.min(480, Math.round(profile.dailyGoalMinutes))),
+        bookmarkedIds: boundedBookmarks,
+        endorsedIds: boundedEndorsed,
+        queuedIds: boundedQueued,
         readingProgress: mergedProgress,
         studySecondsByDate: mergedStudyByDate,
-        totalStudySeconds: Math.round(totalStudySeconds),
+        totalStudySeconds: boundedTotalSeconds,
         role: resolvedRole,
         theme,
         fontSize,
@@ -628,8 +662,8 @@ export async function loadOrCreateUserAccount(
       if (!data.createdAt) {
         updatePayload.createdAt = serverTimestamp();
       }
-      if (avatarUrl) {
-        updatePayload.avatarUrl = avatarUrl;
+      if (safeAvatar) {
+        updatePayload.avatarUrl = safeAvatar;
       } else if (typeof data.avatarUrl === "string" && data.avatarUrl) {
         updatePayload.avatarUrl = "";
       }
@@ -4308,12 +4342,13 @@ export async function ensureDefaultChamberRoom(
   try {
     const snap = await getDoc(ref);
     if (snap.exists()) return;
+    const creatorAv = sanitizeAvatarUrl(profile.avatarUrl);
     const creatorParticipant = {
       uid: profile.uid,
-      displayName: profile.displayName,
-      track: profile.lawLevel || "LL.B.",
-      country: profile.country || "Worldwide",
-      ...(profile.avatarUrl ? { avatarUrl: profile.avatarUrl } : {}),
+      displayName: clampString(profile.displayName, "Founding Member", 80),
+      track: clampString(profile.lawLevel, "LL.B.", 60),
+      country: clampString(profile.country || "Worldwide", "Worldwide", 60),
+      ...(creatorAv ? { avatarUrl: creatorAv } : {}),
     };
     await setDoc(ref, {
       id: DEFAULT_CHAMBER_ROOM_ID,
@@ -4349,12 +4384,13 @@ async function createChamberRoomDirect(input: {
 }): Promise<void> {
   const { roomId, creator, title, description, nowLabel, initialParticipants } = input;
   const ref = doc(db, "chamberRooms", roomId);
+  const creatorAv = sanitizeAvatarUrl(creator.avatarUrl);
   const creatorParticipant: Record<string, unknown> = {
     uid: creator.uid,
-    displayName: creator.displayName,
-    track: creator.lawLevel || "LL.B.",
-    country: creator.country || "Worldwide",
-    ...(creator.avatarUrl ? { avatarUrl: creator.avatarUrl } : {}),
+    displayName: clampString(creator.displayName, "Chamber Member", 80),
+    track: clampString(creator.lawLevel, "LL.B.", 60),
+    country: clampString(creator.country || "Worldwide", "Worldwide", 60),
+    ...(creatorAv ? { avatarUrl: creatorAv } : {}),
   };
 
   const mergedMap = new Map<string, Record<string, unknown>>();
@@ -6022,6 +6058,564 @@ registerSyncRuntimeHandlers({
   executor: executeQueuedSyncEntry,
   getCurrentUid: () => auth.currentUser?.uid ?? null,
 });
+
+// -----------------------------------------------------------------------------
+// Cross-Device Call Invites & Live WebRTC Signaling (Firestore-backed)
+// -----------------------------------------------------------------------------
+
+export interface FirestoreCallInvite {
+  id: string;
+  callId: string;
+  roomId: string;
+  roomKind: "public" | "private" | "chamber";
+  roomTitle: string;
+  mode: "audio" | "video";
+  callerUid: string;
+  callerName: string;
+  callerAvatarUrl?: string;
+  targetUids: string[];
+  status: "ringing" | "answered" | "declined" | "cancelled" | "ended";
+  respondedByUid?: string;
+  createdAtMs: number;
+  expiresAtMs: number;
+}
+
+export interface FirestoreCallPeer {
+  id: string;
+  roomId: string;
+  peerId: string;
+  uid: string;
+  displayName: string;
+  track: string;
+  country: string;
+  avatarUrl?: string;
+  mode: "audio" | "video";
+  muted: boolean;
+  videoOff: boolean;
+  p2pPeers?: string[];
+  joinedAtMs: number;
+  lastSeenAtMs: number;
+}
+
+export interface FirestoreCallSignal {
+  id: string;
+  roomId: string;
+  fromPeerId: string;
+  fromUid: string;
+  toPeerId: string;
+  toUid: string;
+  kind: "offer" | "answer" | "candidate" | "bye";
+  payload: string;
+  createdAtMs: number;
+}
+
+export function sanitizeCallId(value: string): string {
+  const cleaned = (value || "").replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 128);
+  return cleaned || `call_${Date.now()}`;
+}
+
+export async function createCallInvite(input: {
+  inviteId?: string;
+  callId: string;
+  roomId: string;
+  roomKind: "public" | "private" | "chamber";
+  roomTitle: string;
+  mode: "audio" | "video";
+  callerUid: string;
+  callerName: string;
+  callerAvatarUrl?: string;
+  targetUids: string[];
+}): Promise<string> {
+  const safeTargets = Array.from(
+    new Set(
+      input.targetUids
+        .map((u) => sanitizeCallId(u))
+        .filter((u) => u && u !== input.callerUid)
+    )
+  ).slice(0, 100);
+  if (safeTargets.length === 0 || !auth.currentUser) {
+    return "";
+  }
+  const safeInviteId = sanitizeCallId(
+    input.inviteId || `inv-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
+  );
+  const safeCallId = sanitizeCallId(input.callId);
+  const safeRoomId = sanitizeCallId(input.roomId);
+  const now = Date.now();
+  const payload: Record<string, unknown> = {
+    id: safeInviteId,
+    callId: safeCallId,
+    roomId: safeRoomId,
+    roomKind: input.roomKind,
+    roomTitle: clampString(input.roomTitle, "The Juris Review Call", 160),
+    mode: input.mode === "video" ? "video" : "audio",
+    callerUid: input.callerUid,
+    callerName: clampString(input.callerName, "Member", 80),
+    targetUids: safeTargets,
+    status: "ringing",
+    createdAtMs: now,
+    expiresAtMs: now + 60_000,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+  const callerAv = sanitizeAvatarUrl(input.callerAvatarUrl);
+  if (callerAv) {
+    payload.callerAvatarUrl = callerAv;
+  }
+  try {
+    await setDoc(doc(db, "callInvites", safeInviteId), payload);
+    return safeInviteId;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `callInvites/${safeInviteId}`);
+    return "";
+  }
+}
+
+export async function respondToCallInvite(input: {
+  inviteId: string;
+  uid: string;
+  status: "answered" | "declined" | "cancelled" | "ended";
+}): Promise<void> {
+  const safeInviteId = sanitizeCallId(input.inviteId);
+  const ref = doc(db, "callInvites", safeInviteId);
+  try {
+    const snap = await getDoc(ref);
+    if (!snap.exists()) return;
+    const data = snap.data() as Record<string, unknown>;
+    const currentStatus = String(data.status ?? "");
+    const callerUid = String(data.callerUid ?? "");
+    if (callerUid === input.uid) {
+      if (currentStatus === "ended" || currentStatus === "cancelled") return;
+      await updateDoc(ref, {
+        status: input.status === "ended" ? "ended" : "cancelled",
+        respondedByUid: input.uid,
+        updatedAt: serverTimestamp(),
+      });
+      return;
+    }
+    if (currentStatus !== "ringing") return;
+    await updateDoc(ref, {
+      status: input.status === "declined" ? "declined" : "answered",
+      respondedByUid: input.uid,
+      updatedAt: serverTimestamp(),
+    });
+  } catch {
+    // Non-fatal if invite already transitioned or expired
+  }
+}
+
+export async function cancelCallInvitesForRoom(
+  roomId: string,
+  callerUid: string
+): Promise<void> {
+  const safeRoomId = sanitizeCallId(roomId);
+  try {
+    const q = query(
+      collection(db, "callInvites"),
+      where("callerUid", "==", callerUid),
+      limit(30)
+    );
+    const snap = await getDocs(q);
+    const now = Date.now();
+    await Promise.all(
+      snap.docs.map(async (d) => {
+        const data = d.data() as Record<string, unknown>;
+        if (
+          String(data.roomId ?? "") === safeRoomId &&
+          String(data.status ?? "") === "ringing"
+        ) {
+          await updateDoc(d.ref, {
+            status: "cancelled",
+            respondedByUid: callerUid,
+            expiresAtMs: now,
+            updatedAt: serverTimestamp(),
+          }).catch(() => {});
+        }
+      })
+    );
+  } catch {
+    // Best-effort cleanup
+  }
+}
+
+export function subscribeIncomingCallInvites(
+  uid: string,
+  onData: (invites: FirestoreCallInvite[]) => void,
+  onError?: (err: Error) => void
+): () => void {
+  const path = "callInvites";
+  const q = query(
+    collection(db, "callInvites"),
+    where("targetUids", "array-contains", uid),
+    limit(25)
+  );
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const now = Date.now();
+      const invites: FirestoreCallInvite[] = snapshot.docs
+        .map((d): FirestoreCallInvite => {
+          const data = d.data() as Record<string, unknown>;
+          const roomKind: FirestoreCallInvite["roomKind"] =
+            data.roomKind === "private" || data.roomKind === "chamber"
+              ? data.roomKind
+              : "public";
+          const mode: FirestoreCallInvite["mode"] =
+            data.mode === "video" ? "video" : "audio";
+          const status: FirestoreCallInvite["status"] =
+            data.status === "answered" ||
+            data.status === "declined" ||
+            data.status === "cancelled" ||
+            data.status === "ended"
+              ? data.status
+              : "ringing";
+          return {
+            id: String(data.id ?? d.id),
+            callId: String(data.callId ?? d.id),
+            roomId: String(data.roomId ?? ""),
+            roomKind,
+            roomTitle: String(data.roomTitle ?? "The Juris Review Call"),
+            mode,
+            callerUid: String(data.callerUid ?? ""),
+            callerName: String(data.callerName ?? "Member"),
+            ...(typeof data.callerAvatarUrl === "string" && data.callerAvatarUrl
+              ? { callerAvatarUrl: data.callerAvatarUrl }
+              : {}),
+            targetUids: Array.isArray(data.targetUids)
+              ? (data.targetUids as unknown[]).filter(
+                  (u): u is string => typeof u === "string"
+                )
+              : [],
+            status,
+            ...(typeof data.respondedByUid === "string" && data.respondedByUid
+              ? { respondedByUid: data.respondedByUid }
+              : {}),
+            createdAtMs:
+              typeof data.createdAtMs === "number" ? data.createdAtMs : 0,
+            expiresAtMs:
+              typeof data.expiresAtMs === "number" ? data.expiresAtMs : 0,
+          };
+        })
+        .filter(
+          (inv) =>
+            inv.status === "ringing" &&
+            inv.callerUid !== uid &&
+            inv.roomId.length > 0 &&
+            inv.expiresAtMs > now
+        )
+        .sort((a, b) => b.createdAtMs - a.createdAtMs);
+      onData(invites);
+    },
+    (error) => {
+      if (onError) onError(error);
+    }
+  );
+}
+
+export async function ensureFirestoreCallRoom(
+  roomId: string,
+  uid: string
+): Promise<string> {
+  const safeRoomId = sanitizeCallId(roomId);
+  const ref = doc(db, "callRooms", safeRoomId);
+  const snap = await getDoc(ref);
+  if (!snap.exists()) {
+    try {
+      await setDoc(ref, {
+        id: safeRoomId,
+        roomId: safeRoomId,
+        createdByUid: uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } catch {
+      // Check if created concurrently by another peer
+      const recheck = await getDoc(ref).catch(() => null);
+      if (!recheck || !recheck.exists()) {
+        throw new Error("Could not initialize call room.");
+      }
+    }
+  }
+  return safeRoomId;
+}
+
+export async function joinFirestoreCallRoom(input: {
+  roomId: string;
+  peerId: string;
+  uid: string;
+  displayName: string;
+  track: string;
+  country: string;
+  avatarUrl?: string;
+  mode: "audio" | "video";
+  muted: boolean;
+  videoOff: boolean;
+}): Promise<void> {
+  const safeRoomId = await ensureFirestoreCallRoom(input.roomId, input.uid);
+  const safePeerId = sanitizeCallId(input.peerId);
+  const peersCol = collection(db, "callRooms", safeRoomId, "peers");
+
+  // Clean up any stale peer entries left behind by this same user on previous tabs/reloads
+  try {
+    const existingSnap = await getDocs(query(peersCol, limit(40)));
+    await Promise.all(
+      existingSnap.docs.map(async (d) => {
+        const data = d.data() as Record<string, unknown>;
+        if (String(data.uid ?? "") === input.uid && d.id !== safePeerId) {
+          await deleteDoc(d.ref).catch(() => {});
+        }
+      })
+    );
+  } catch {
+    // Non-fatal cleanup
+  }
+
+  const now = Date.now();
+  const payload: Record<string, unknown> = {
+    id: safePeerId,
+    roomId: safeRoomId,
+    peerId: safePeerId,
+    uid: input.uid,
+    displayName: clampString(input.displayName, "Member", 80),
+    track: clampString(input.track, "LL.B.", 60),
+    country: clampString(input.country || "Worldwide", "Worldwide", 60),
+    mode: input.mode === "video" ? "video" : "audio",
+    muted: Boolean(input.muted),
+    videoOff: Boolean(input.videoOff),
+    p2pPeers: [],
+    joinedAtMs: now,
+    lastSeenAtMs: now,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+  const safeAv = sanitizeAvatarUrl(input.avatarUrl);
+  if (safeAv) {
+    payload.avatarUrl = safeAv;
+  }
+
+  try {
+    await setDoc(doc(db, "callRooms", safeRoomId, "peers", safePeerId), payload);
+  } catch (err) {
+    handleFirestoreError(
+      err,
+      OperationType.CREATE,
+      `callRooms/${safeRoomId}/peers/${safePeerId}`
+    );
+  }
+}
+
+export async function updateFirestoreCallPeer(input: {
+  roomId: string;
+  peerId: string;
+  mode?: "audio" | "video";
+  muted?: boolean;
+  videoOff?: boolean;
+  p2pPeers?: string[];
+  displayName?: string;
+  track?: string;
+  country?: string;
+  avatarUrl?: string;
+}): Promise<void> {
+  const safeRoomId = sanitizeCallId(input.roomId);
+  const safePeerId = sanitizeCallId(input.peerId);
+  const ref = doc(db, "callRooms", safeRoomId, "peers", safePeerId);
+  const patch: Record<string, unknown> = {
+    lastSeenAtMs: Date.now(),
+    updatedAt: serverTimestamp(),
+  };
+  if (input.mode !== undefined) patch.mode = input.mode;
+  if (input.muted !== undefined) patch.muted = Boolean(input.muted);
+  if (input.videoOff !== undefined) patch.videoOff = Boolean(input.videoOff);
+  if (input.p2pPeers !== undefined) patch.p2pPeers = input.p2pPeers.slice(0, 40);
+  if (input.displayName !== undefined) {
+    patch.displayName = clampString(input.displayName, "Member", 80);
+  }
+  if (input.track !== undefined) {
+    patch.track = clampString(input.track, "LL.B.", 60);
+  }
+  if (input.country !== undefined) {
+    patch.country = clampString(input.country || "Worldwide", "Worldwide", 60);
+  }
+  if (input.avatarUrl !== undefined) {
+    const av = sanitizeAvatarUrl(input.avatarUrl);
+    patch.avatarUrl = av || "";
+  }
+  try {
+    await updateDoc(ref, patch);
+  } catch {
+    // Non-fatal if already left
+  }
+}
+
+export async function leaveFirestoreCallRoom(
+  roomId: string,
+  peerId: string
+): Promise<void> {
+  const safeRoomId = sanitizeCallId(roomId);
+  const safePeerId = sanitizeCallId(peerId);
+  try {
+    await deleteDoc(doc(db, "callRooms", safeRoomId, "peers", safePeerId));
+  } catch {
+    // Best-effort leave
+  }
+}
+
+export function subscribeCallRoomPeers(
+  roomId: string,
+  onData: (peers: FirestoreCallPeer[]) => void,
+  onError?: (err: Error) => void
+): () => void {
+  const safeRoomId = sanitizeCallId(roomId);
+  const q = query(collection(db, "callRooms", safeRoomId, "peers"), limit(40));
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const cutoff = Date.now() - 45_000;
+      const peers: FirestoreCallPeer[] = snapshot.docs
+        .map((d): FirestoreCallPeer => {
+          const data = d.data() as Record<string, unknown>;
+          const mode: FirestoreCallPeer["mode"] =
+            data.mode === "video" ? "video" : "audio";
+          return {
+            id: String(data.id ?? d.id),
+            roomId: String(data.roomId ?? safeRoomId),
+            peerId: String(data.peerId ?? d.id),
+            uid: String(data.uid ?? ""),
+            displayName: String(data.displayName ?? "Member"),
+            track: String(data.track ?? "LL.B."),
+            country: String(data.country ?? "Worldwide"),
+            ...(typeof data.avatarUrl === "string" && data.avatarUrl
+              ? { avatarUrl: data.avatarUrl }
+              : {}),
+            mode,
+            muted: Boolean(data.muted),
+            videoOff: Boolean(data.videoOff),
+            ...(Array.isArray(data.p2pPeers)
+              ? {
+                  p2pPeers: (data.p2pPeers as unknown[]).filter(
+                    (u): u is string => typeof u === "string"
+                  ),
+                }
+              : {}),
+            joinedAtMs:
+              typeof data.joinedAtMs === "number" ? data.joinedAtMs : 0,
+            lastSeenAtMs:
+              typeof data.lastSeenAtMs === "number" ? data.lastSeenAtMs : 0,
+          };
+        })
+        .filter((p) => p.uid.length > 0 && p.lastSeenAtMs >= cutoff)
+        .sort((a, b) => a.joinedAtMs - b.joinedAtMs);
+      onData(peers);
+    },
+    (error) => {
+      if (onError) onError(error);
+    }
+  );
+}
+
+export async function sendFirestoreCallSignal(input: {
+  roomId: string;
+  fromPeerId: string;
+  fromUid: string;
+  toPeerId: string;
+  toUid: string;
+  kind: "offer" | "answer" | "candidate" | "bye";
+  payload: unknown;
+}): Promise<void> {
+  if (!auth.currentUser) return;
+  const safeRoomId = sanitizeCallId(input.roomId);
+  const safeFromPeerId = sanitizeCallId(input.fromPeerId);
+  const safeToPeerId = sanitizeCallId(input.toPeerId);
+  const signalId = sanitizeCallId(
+    `sig-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+  );
+  const serialized =
+    typeof input.payload === "string"
+      ? input.payload
+      : JSON.stringify(input.payload);
+  if (!serialized || serialized.length > 32_000) return;
+
+  try {
+    await setDoc(doc(db, "callRooms", safeRoomId, "signals", signalId), {
+      id: signalId,
+      roomId: safeRoomId,
+      fromPeerId: safeFromPeerId,
+      fromUid: input.fromUid,
+      toPeerId: safeToPeerId,
+      toUid: input.toUid,
+      kind: input.kind,
+      payload: serialized,
+      createdAtMs: Date.now(),
+      createdAt: serverTimestamp(),
+    });
+  } catch {
+    // Non-fatal signaling drop
+  }
+}
+
+export async function deleteFirestoreCallSignal(
+  roomId: string,
+  signalId: string
+): Promise<void> {
+  const safeRoomId = sanitizeCallId(roomId);
+  const safeSignalId = sanitizeCallId(signalId);
+  try {
+    await deleteDoc(doc(db, "callRooms", safeRoomId, "signals", safeSignalId));
+  } catch {
+    // Non-fatal cleanup
+  }
+}
+
+export function subscribeIncomingCallSignals(
+  roomId: string,
+  myUid: string,
+  myPeerId: string,
+  onSignals: (signals: FirestoreCallSignal[]) => void,
+  onError?: (err: Error) => void
+): () => void {
+  const safeRoomId = sanitizeCallId(roomId);
+  const safeMyPeerId = sanitizeCallId(myPeerId);
+  const q = query(
+    collection(db, "callRooms", safeRoomId, "signals"),
+    where("toUid", "==", myUid),
+    limit(120)
+  );
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const items: FirestoreCallSignal[] = snapshot.docs
+        .map((d) => {
+          const data = d.data() as Record<string, unknown>;
+          const rawKind = String(data.kind ?? "candidate");
+          const kind: FirestoreCallSignal["kind"] =
+            rawKind === "offer" ||
+            rawKind === "answer" ||
+            rawKind === "bye"
+              ? rawKind
+              : "candidate";
+          return {
+            id: String(data.id ?? d.id),
+            roomId: String(data.roomId ?? safeRoomId),
+            fromPeerId: String(data.fromPeerId ?? ""),
+            fromUid: String(data.fromUid ?? ""),
+            toPeerId: String(data.toPeerId ?? ""),
+            toUid: String(data.toUid ?? ""),
+            kind,
+            payload: String(data.payload ?? ""),
+            createdAtMs:
+              typeof data.createdAtMs === "number" ? data.createdAtMs : 0,
+          };
+        })
+        .filter((s) => s.toPeerId === safeMyPeerId && s.fromPeerId !== safeMyPeerId)
+        .sort((a, b) => a.createdAtMs - b.createdAtMs);
+      onSignals(items);
+    },
+    (error) => {
+      if (onError) onError(error);
+    }
+  );
+}
+
 
 
 

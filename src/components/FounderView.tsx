@@ -38,6 +38,7 @@ import {
   subscribeAllUsersForFounder,
   subscribeFounderNotices,
   subscribeRoleGrants,
+  subscribeUserEssaySubmissions,
   updateFounderNotice,
   upsertRoleGrant,
 } from "../firebase";
@@ -78,8 +79,9 @@ export function FounderView({
   onDeletePublishedEssay,
   onStartPrivateChat,
 }: FounderViewProps) {
+  const isFounder = profile.role === "founder";
   const [grants, setGrants] = useState<RoleGrantEntry[]>([]);
-  const [loadingGrants, setLoadingGrants] = useState(true);
+  const [loadingGrants, setLoadingGrants] = useState(isFounder);
   const [grantError, setGrantError] = useState<string | null>(null);
   const [grantSuccess, setGrantSuccess] = useState<string | null>(null);
 
@@ -162,6 +164,46 @@ export function FounderView({
   const [deleteConfirmError, setDeleteConfirmError] = useState<string | null>(null);
 
   useEffect(() => {
+    setLoadingNotices(true);
+    const unsubNotices = subscribeFounderNotices(
+      (items) => {
+        setNotices(items);
+        setLoadingNotices(false);
+      },
+      (err) => {
+        setNoticeError(err.message || "Unable to load Founder notices.");
+        setLoadingNotices(false);
+      }
+    );
+
+    if (!isFounder) {
+      setGrants([]);
+      setLoadingGrants(false);
+      setGrantError(null);
+      setAllUsers([]);
+      setLoadingUsers(false);
+      setUsersError(null);
+      setLoadingSubmissions(true);
+      setSubmissionActionError(null);
+      const unsubOwnSubmissions = subscribeUserEssaySubmissions(
+        profile.uid,
+        (items) => {
+          setSubmissions(items);
+          setLoadingSubmissions(false);
+        },
+        (err) => {
+          setSubmissionActionError(
+            err.message || "Unable to load your essay submissions."
+          );
+          setLoadingSubmissions(false);
+        }
+      );
+      return () => {
+        unsubNotices();
+        unsubOwnSubmissions();
+      };
+    }
+
     setLoadingGrants(true);
     setGrantError(null);
     const unsubGrants = subscribeRoleGrants(
@@ -175,19 +217,8 @@ export function FounderView({
       }
     );
 
-    setLoadingNotices(true);
-    const unsubNotices = subscribeFounderNotices(
-      (items) => {
-        setNotices(items);
-        setLoadingNotices(false);
-      },
-      (err) => {
-        setNoticeError(err.message || "Unable to load Founder notices.");
-        setLoadingNotices(false);
-      }
-    );
-
     setLoadingSubmissions(true);
+    setSubmissionActionError(null);
     const unsubSubmissions = subscribeAllEssaySubmissions(
       (items) => {
         setSubmissions(items);
@@ -220,7 +251,7 @@ export function FounderView({
       unsubSubmissions();
       unsubUsers();
     };
-  }, []);
+  }, [isFounder, profile.uid]);
 
   const founderCount = useMemo(() => {
     const dynamicFounders = grants.filter((g) => g.role === "founder").length;
@@ -610,7 +641,7 @@ export function FounderView({
               |
             </span>
             <span className="hidden sm:inline text-xs font-mono text-neutral-500 dark:text-neutral-400 truncate">
-              THE JURIS REVIEW · FOUNDERS’ CHAMBER
+              THE JURIS REVIEW · {isFounder ? "FOUNDERS’ CHAMBER" : "VERIFIED MEMBER DESK"}
             </span>
           </div>
 
@@ -623,14 +654,16 @@ export function FounderView({
               <PenTool className="w-3.5 h-3.5" />
               <span>Publish Essay</span>
             </button>
-            <button
-              type="button"
-              onClick={() => onSelectTab("users")}
-              className="px-3 py-1.5 rounded-full border border-neutral-300 dark:border-neutral-700 text-xs font-medium text-black dark:text-white hover:border-black dark:hover:border-white inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-            >
-              <Users className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">App Users</span>
-            </button>
+            {isFounder && (
+              <button
+                type="button"
+                onClick={() => onSelectTab("users")}
+                className="px-3 py-1.5 rounded-full border border-neutral-300 dark:border-neutral-700 text-xs font-medium text-black dark:text-white hover:border-black dark:hover:border-white inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+              >
+                <Users className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">App Users</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => onSelectTab("discussions")}
@@ -644,12 +677,18 @@ export function FounderView({
       </div>
 
       <main className="max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
-        {/* Founder Welcome Header */}
+        {/* Founder / Member Welcome Header */}
         <section className="p-6 sm:p-8 rounded-xl border border-black dark:border-white bg-black text-white dark:bg-white dark:text-black flex flex-col lg:flex-row lg:items-center justify-between gap-6">
           <div className="space-y-2.5 max-w-2xl">
             <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/15 dark:bg-black/10 text-[11px] font-mono uppercase tracking-wider font-semibold">
-              <Crown className="w-3.5 h-3.5" />
-              <span>Verified Founder Desk</span>
+              {isFounder ? (
+                <Crown className="w-3.5 h-3.5" />
+              ) : (
+                <Award className="w-3.5 h-3.5" />
+              )}
+              <span>
+                {isFounder ? "Verified Founder Desk" : "Verified Member Desk"}
+              </span>
             </div>
             <div className="flex items-center gap-3.5">
               <MemberAvatar
@@ -663,10 +702,20 @@ export function FounderView({
               </h1>
             </div>
             <p className="text-xs sm:text-sm opacity-85 leading-relaxed">
-              Publish essays straight to The Juris Review, review every user
-              active in the app, manage confirmed <strong>Founder</strong> and{" "}
-              <strong>Member</strong> Gmail addresses, and issue official
-              editorial directives.
+              {isFounder ? (
+                <>
+                  Publish essays straight to The Juris Review, review every user
+                  active in the app, manage confirmed <strong>Founder</strong> and{" "}
+                  <strong>Member</strong> Gmail addresses, and issue official
+                  editorial directives.
+                </>
+              ) : (
+                <>
+                  Publish essays straight to The Juris Review, track your
+                  submitted manuscripts, read official Founder directives, and
+                  collaborate with peers in Chamber &amp; Chats.
+                </>
+              )}
             </p>
             <div className="pt-1">
               <button
@@ -680,36 +729,60 @@ export function FounderView({
             </div>
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 shrink-0">
-            <div className="p-3.5 rounded-lg bg-white/10 dark:bg-black/10 border border-white/20 dark:border-black/15 text-center">
-              <p className="font-mono text-2xl font-semibold tabular-nums">
-                {allUsers.length}
-              </p>
-              <p className="text-[11px] opacity-80 mt-0.5">App Users</p>
+          {isFounder ? (
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 shrink-0">
+              <div className="p-3.5 rounded-lg bg-white/10 dark:bg-black/10 border border-white/20 dark:border-black/15 text-center">
+                <p className="font-mono text-2xl font-semibold tabular-nums">
+                  {allUsers.length}
+                </p>
+                <p className="text-[11px] opacity-80 mt-0.5">App Users</p>
+              </div>
+              <div className="p-3.5 rounded-lg bg-white/10 dark:bg-black/10 border border-white/20 dark:border-black/15 text-center">
+                <p className="font-mono text-2xl font-semibold tabular-nums">
+                  {founderCount}
+                </p>
+                <p className="text-[11px] opacity-80 mt-0.5">Founders</p>
+              </div>
+              <div className="p-3.5 rounded-lg bg-white/10 dark:bg-black/10 border border-white/20 dark:border-black/15 text-center">
+                <p className="font-mono text-2xl font-semibold tabular-nums">
+                  {memberCount}
+                </p>
+                <p className="text-[11px] opacity-80 mt-0.5">Members</p>
+              </div>
+              <div className="p-3.5 rounded-lg bg-white/10 dark:bg-black/10 border border-white/20 dark:border-black/15 text-center">
+                <p className="font-mono text-2xl font-semibold tabular-nums">
+                  {articlesCount}
+                </p>
+                <p className="text-[11px] opacity-80 mt-0.5">Essays</p>
+              </div>
             </div>
-            <div className="p-3.5 rounded-lg bg-white/10 dark:bg-black/10 border border-white/20 dark:border-black/15 text-center">
-              <p className="font-mono text-2xl font-semibold tabular-nums">
-                {founderCount}
-              </p>
-              <p className="text-[11px] opacity-80 mt-0.5">Founders</p>
+          ) : (
+            <div className="grid grid-cols-3 gap-3 shrink-0">
+              <div className="p-3.5 rounded-lg bg-white/10 dark:bg-black/10 border border-white/20 dark:border-black/15 text-center">
+                <p className="font-mono text-2xl font-semibold tabular-nums">
+                  {publishedArticles.filter((e) => e.authorUid === profile.uid).length}
+                </p>
+                <p className="text-[11px] opacity-80 mt-0.5">My Essays</p>
+              </div>
+              <div className="p-3.5 rounded-lg bg-white/10 dark:bg-black/10 border border-white/20 dark:border-black/15 text-center">
+                <p className="font-mono text-2xl font-semibold tabular-nums">
+                  {submissions.length}
+                </p>
+                <p className="text-[11px] opacity-80 mt-0.5">Manuscripts</p>
+              </div>
+              <div className="p-3.5 rounded-lg bg-white/10 dark:bg-black/10 border border-white/20 dark:border-black/15 text-center">
+                <p className="font-mono text-2xl font-semibold tabular-nums">
+                  {notices.length}
+                </p>
+                <p className="text-[11px] opacity-80 mt-0.5">Directives</p>
+              </div>
             </div>
-            <div className="p-3.5 rounded-lg bg-white/10 dark:bg-black/10 border border-white/20 dark:border-black/15 text-center">
-              <p className="font-mono text-2xl font-semibold tabular-nums">
-                {memberCount}
-              </p>
-              <p className="text-[11px] opacity-80 mt-0.5">Members</p>
-            </div>
-            <div className="p-3.5 rounded-lg bg-white/10 dark:bg-black/10 border border-white/20 dark:border-black/15 text-center">
-              <p className="font-mono text-2xl font-semibold tabular-nums">
-                {articlesCount}
-              </p>
-              <p className="text-[11px] opacity-80 mt-0.5">Essays</p>
-            </div>
-          </div>
+          )}
         </section>
 
-        {/* Registered App Users Directory (Everyone Using the App) */}
-        <section className="bg-white dark:bg-black border border-neutral-200 dark:border-neutral-800 rounded-xl p-6 space-y-5">
+        {/* Registered App Users Directory (Founder-only) */}
+        {isFounder && (
+          <section className="bg-white dark:bg-black border border-neutral-200 dark:border-neutral-800 rounded-xl p-6 space-y-5">
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-neutral-200 dark:border-neutral-800">
             <div>
               <div className="flex items-center gap-2">
@@ -905,9 +978,11 @@ export function FounderView({
             </div>
           )}
         </section>
+        )}
 
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-          {/* Left 7 Columns: Member & Founder Gmail Verification Directory */}
+          {/* Left 7 Columns: Member & Founder Gmail Verification Directory (Founder-only) */}
+          {isFounder && (
           <section className="lg:col-span-7 bg-white dark:bg-black border border-neutral-200 dark:border-neutral-800 rounded-xl p-6 space-y-6">
             <div className="flex flex-wrap items-start justify-between gap-3 pb-4 border-b border-neutral-200 dark:border-neutral-800">
               <div>
@@ -1216,9 +1291,14 @@ export function FounderView({
               </div>
             )}
           </section>
+          )}
 
-          {/* Right 5 Columns: Founder Directives & Chamber Briefs */}
-          <section className="lg:col-span-5 bg-white dark:bg-black border border-neutral-200 dark:border-neutral-800 rounded-xl p-6 space-y-5">
+          {/* Right 5 Columns (or Full Width for Members): Founder Directives & Chamber Briefs */}
+          <section
+            className={`${
+              isFounder ? "lg:col-span-5" : "lg:col-span-12"
+            } bg-white dark:bg-black border border-neutral-200 dark:border-neutral-800 rounded-xl p-6 space-y-5`}
+          >
             <div className="pb-4 border-b border-neutral-200 dark:border-neutral-800">
               <div className="flex items-center gap-2">
                 <Megaphone className="w-4 h-4 text-black dark:text-white" />
@@ -1227,11 +1307,13 @@ export function FounderView({
                 </h2>
               </div>
               <p className="text-xs text-neutral-600 dark:text-neutral-400 mt-1">
-                Publish official editorial announcements and seminar notes visible to
-                signed-in members and readers.
+                {isFounder
+                  ? "Publish official editorial announcements and seminar notes visible to signed-in members and readers."
+                  : "Official editorial announcements, briefs, and seminar notes from The Juris Review Founders."}
               </p>
             </div>
 
+            {isFounder && (
             <form onSubmit={handlePublishNotice} className="space-y-3">
               <div className="space-y-1">
                 <label
@@ -1377,6 +1459,7 @@ export function FounderView({
                 </p>
               )}
             </form>
+            )}
 
             <input
               ref={editNoticeImageInputRef}
@@ -1561,29 +1644,31 @@ export function FounderView({
                                 {notice.updatedAtMs ? " · Edited" : ""}
                               </p>
                             </div>
-                            <div className="flex items-center gap-1 shrink-0">
-                              <button
-                                type="button"
-                                onClick={() => handleStartEditNotice(notice)}
-                                title="Edit directive"
-                                aria-label={`Edit directive ${notice.title}`}
-                                className="p-1.5 rounded-md text-neutral-500 hover:text-black dark:hover:text-white cursor-pointer"
-                              >
-                                <Pencil className="w-3.5 h-3.5" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setDeleteConfirmError(null);
-                                  setPendingDelete({ kind: "notice", notice });
-                                }}
-                                title="Delete notice"
-                                aria-label={`Delete notice ${notice.title}`}
-                                className="p-1.5 rounded-md text-neutral-500 hover:text-black dark:hover:text-white cursor-pointer"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
-                            </div>
+                            {isFounder && (
+                              <div className="flex items-center gap-1 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => handleStartEditNotice(notice)}
+                                  title="Edit directive"
+                                  aria-label={`Edit directive ${notice.title}`}
+                                  className="p-1.5 rounded-md text-neutral-500 hover:text-black dark:hover:text-white cursor-pointer"
+                                >
+                                  <Pencil className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setDeleteConfirmError(null);
+                                    setPendingDelete({ kind: "notice", notice });
+                                  }}
+                                  title="Delete notice"
+                                  aria-label={`Delete notice ${notice.title}`}
+                                  className="p-1.5 rounded-md text-neutral-500 hover:text-black dark:hover:text-white cursor-pointer"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            )}
                           </div>
                           {notice.image && !brokenNoticeImages[notice.id] && (
                             <figure className="space-y-1">
@@ -1631,12 +1716,14 @@ export function FounderView({
           <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-neutral-200 dark:border-neutral-800">
             <div>
               <h2 className="font-display text-xl font-semibold text-black dark:text-white">
-                Submitted Essays Awaiting Founder Order ({pendingSubmissions.length})
+                {isFounder
+                  ? `Submitted Essays Awaiting Founder Order (${pendingSubmissions.length})`
+                  : `My Submitted Manuscripts (${submissions.length})`}
               </h2>
               <p className="text-xs text-neutral-600 dark:text-neutral-400 mt-1">
-                Essays submitted by readers, guests, or members appear here. Any
-                Founder can approve and publish an essay directly to the Front
-                Page under their order.
+                {isFounder
+                  ? "Essays submitted by readers, guests, or members appear here. Any Founder can approve and publish an essay directly to the Front Page under their order."
+                  : "Track the review status of manuscripts you submitted to The Juris Review."}
               </p>
             </div>
           </div>
@@ -1654,16 +1741,23 @@ export function FounderView({
           {loadingSubmissions ? (
             <div className="py-8 flex items-center justify-center gap-2 text-xs text-neutral-500">
               <Loader2 className="w-4 h-4 animate-spin" />
-              <span>Loading contributor essay queue...</span>
+              <span>
+                {isFounder
+                  ? "Loading contributor essay queue..."
+                  : "Loading your submitted manuscripts..."}
+              </span>
             </div>
           ) : submissions.length === 0 ? (
             <div className="py-8 text-center border border-dashed border-neutral-300 dark:border-neutral-800 rounded-lg space-y-1.5">
               <p className="text-xs font-medium text-black dark:text-white">
-                No essay submissions awaiting review right now.
+                {isFounder
+                  ? "No essay submissions awaiting review right now."
+                  : "You have no submitted manuscripts yet."}
               </p>
               <p className="text-[11px] text-neutral-500 dark:text-neutral-400">
-                Any reader or member who clicks &ldquo;Post Essay&rdquo; can
-                submit manuscripts here for approval by any Founder.
+                {isFounder
+                  ? "Any reader or member who clicks “Post Essay” can submit manuscripts here for approval by any Founder."
+                  : "Click “Publish Essay” above to publish directly or submit a manuscript for editorial review."}
               </p>
             </div>
           ) : (
@@ -1724,7 +1818,7 @@ export function FounderView({
                           {isExpanded ? "Hide Draft" : "Read Draft"}
                         </button>
 
-                        {sub.status === "pending" ? (
+                        {isFounder && sub.status === "pending" ? (
                           <>
                             <button
                               type="button"
@@ -1773,18 +1867,20 @@ export function FounderView({
                                 Open Published
                               </button>
                             )}
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setDeleteConfirmError(null);
-                                setPendingDelete({ kind: "submission", submission: sub });
-                              }}
-                              title="Remove submission log"
-                              aria-label={`Remove submission ${sub.title}`}
-                              className="p-1.5 text-neutral-500 hover:text-black dark:hover:text-white cursor-pointer"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
+                            {(isFounder || sub.submitterUid === profile.uid) && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setDeleteConfirmError(null);
+                                  setPendingDelete({ kind: "submission", submission: sub });
+                                }}
+                                title="Remove submission log"
+                                aria-label={`Remove submission ${sub.title}`}
+                                className="p-1.5 text-neutral-500 hover:text-black dark:hover:text-white cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
                           </>
                         )}
                       </div>
@@ -1964,18 +2060,20 @@ export function FounderView({
                           </button>
                         </div>
 
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setDeleteConfirmError(null);
-                            setPendingDelete({ kind: "essay", essay });
-                          }}
-                          title="Unpublish and delete essay"
-                          aria-label={`Delete essay ${essay.title}`}
-                          className="p-1.5 text-neutral-500 hover:text-black dark:hover:text-white cursor-pointer"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                        {(isFounder || essay.authorUid === profile.uid) && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setDeleteConfirmError(null);
+                              setPendingDelete({ kind: "essay", essay });
+                            }}
+                            title="Unpublish and delete essay"
+                            aria-label={`Delete essay ${essay.title}`}
+                            className="p-1.5 text-neutral-500 hover:text-black dark:hover:text-white cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
                       </div>
                     </article>
                   );

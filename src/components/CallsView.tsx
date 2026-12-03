@@ -120,9 +120,66 @@ export function CallsView({
     roomId: string
   ): boolean => {
     if (roomKind === "public") return true;
-    if (roomKind === "chamber") return chamberMemberCount > 20;
+    if (roomKind === "chamber") {
+      if (roomId === DEFAULT_CHAMBER_ROOM_ID) return chamberMemberCount > 20;
+      const room = chamberRooms.find((r) => r.id === roomId);
+      if (!room) return chamberMemberCount > 20;
+      const unique = new Set<string>(
+        [
+          room.creatorUid,
+          ...(room.adminUids ?? []),
+          ...(room.participantUids ?? []),
+        ].filter(Boolean)
+      );
+      return unique.size > 20;
+    }
     const chat = privateChats.find((c) => c.id === roomId);
     return Boolean(chat && chat.kind === "group" && chat.participants.length > 20);
+  };
+
+  const resolveTargetUids = (
+    roomKind: "private" | "public" | "chamber",
+    roomId: string
+  ): string[] => {
+    if (!profile?.uid) return [];
+    if (roomKind === "private") {
+      const chat = privateChats.find((c) => c.id === roomId);
+      if (!chat || chat.participants.length > 30) return [];
+      return Array.from(
+        new Set(
+          chat.participants
+            .map((p) => p.uid)
+            .filter((u) => Boolean(u) && u !== profile.uid)
+        )
+      );
+    }
+    if (roomKind === "chamber") {
+      if (roomId === DEFAULT_CHAMBER_ROOM_ID) {
+        const chamberMembers = memberDirectory.filter(
+          (m) =>
+            m.uid !== profile.uid &&
+            (m.role === "founder" || m.role === "member")
+        );
+        return chamberMembers.length <= 30
+          ? chamberMembers.map((m) => m.uid)
+          : [];
+      }
+      const room = chamberRooms.find((r) => r.id === roomId);
+      if (!room) return [];
+      const uidSet = new Set<string>();
+      if (room.creatorUid && room.creatorUid !== profile.uid) {
+        uidSet.add(room.creatorUid);
+      }
+      for (const u of room.adminUids ?? []) {
+        if (u && u !== profile.uid) uidSet.add(u);
+      }
+      for (const u of room.participantUids ?? []) {
+        if (u && u !== profile.uid) uidSet.add(u);
+      }
+      const list = Array.from(uidSet);
+      return list.length <= 30 ? list : [];
+    }
+    return [];
   };
 
   const upcomingScheduledCalls = useMemo(() => {
@@ -239,6 +296,9 @@ export function CallsView({
               roomTitle,
               mode: effMode,
               isLargeGroupVoiceChat: voiceChatOnly,
+              targetUids: voiceChatOnly
+                ? []
+                : resolveTargetUids(roomKind, roomId),
             });
           }
         }}
@@ -360,6 +420,9 @@ export function CallsView({
                                 roomTitle,
                                 mode: effMode,
                                 isLargeGroupVoiceChat: isVoiceChatOnly,
+                                targetUids: isVoiceChatOnly
+                                  ? []
+                                  : resolveTargetUids("private", chat.id),
                               });
                             }}
                             className="px-3.5 py-1.5 rounded-full bg-white text-black text-xs font-semibold hover:bg-neutral-200 inline-flex items-center gap-1.5 cursor-pointer shrink-0"
@@ -387,7 +450,7 @@ export function CallsView({
                   </p>
                   <div className="divide-y divide-neutral-900 border border-neutral-800 rounded-xl bg-black">
                     {userChamberRooms.map((room) => {
-                      const isVoiceChatOnly = chamberMemberCount > 20;
+                      const isVoiceChatOnly = isRoomVoiceChatOnly("chamber", room.id);
                       const effMode = isVoiceChatOnly ? "audio" : callDialerMode;
                       return (
                         <div
@@ -421,6 +484,9 @@ export function CallsView({
                                 roomTitle: room.title,
                                 mode: effMode,
                                 isLargeGroupVoiceChat: isVoiceChatOnly,
+                                targetUids: isVoiceChatOnly
+                                  ? []
+                                  : resolveTargetUids("chamber", room.id),
                               });
                             }}
                             className="px-3.5 py-1.5 rounded-full bg-white text-black text-xs font-semibold hover:bg-neutral-200 inline-flex items-center gap-1.5 cursor-pointer shrink-0"

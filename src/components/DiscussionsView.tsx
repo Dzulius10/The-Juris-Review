@@ -107,6 +107,7 @@ import {
   sendDiscussionReply,
   sendPrivateReply,
   setPinnedRoomMessage,
+  subscribeCallRoomPeers,
   subscribeChamberMessages,
   subscribeChamberRooms,
   subscribeDiscussionMessages,
@@ -2199,72 +2200,38 @@ export function DiscussionsView({
       setVoiceState("idle");
       setVoiceSeconds(0);
     }
-    if (!profile?.uid || !activeRoomId) return;
+    if (!profile?.uid || !activeRoomId) {
+      setRoomCallPeers([]);
+      return;
+    }
 
     let active = true;
-    let pollTimer: ReturnType<typeof setInterval> | null = null;
-    const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
-    const ws = new WebSocket(`${protocol}//${window.location.host}/ws/calls`);
-
-    const startPolling = () => {
-      if (pollTimer || !active) return;
-      const pollOnce = () => {
+    const unsubPeers = subscribeCallRoomPeers(
+      activeRoomId,
+      (peers) => {
         if (!active) return;
-        void fetch(`/api/calls/room/${encodeURIComponent(activeRoomId)}`)
-          .then((r) => (r.ok ? r.json() : null))
-          .then((data: { peers?: CallPeerInfo[] } | null) => {
-            if (active && data && Array.isArray(data.peers)) {
-              setRoomCallPeers(data.peers);
-            }
-          })
-          .catch(() => {});
-      };
-      pollOnce();
-      pollTimer = setInterval(pollOnce, 4000);
-    };
-
-    const wsTimer = setTimeout(() => {
-      if (ws.readyState !== WebSocket.OPEN) {
-        startPolling();
+        setRoomCallPeers(
+          peers.map((p) => ({
+            peerId: p.peerId,
+            uid: p.uid,
+            displayName: p.displayName,
+            track: p.track,
+            country: p.country,
+            mode: p.mode,
+            muted: p.muted,
+            videoOff: p.videoOff,
+            p2pPeers: p.p2pPeers,
+          }))
+        );
+      },
+      () => {
+        if (active) setRoomCallPeers([]);
       }
-    }, 3000);
-
-    ws.onopen = () => {
-      clearTimeout(wsTimer);
-      ws.send(JSON.stringify({ type: "watch", roomId: activeRoomId }));
-    };
-
-    ws.onmessage = (event) => {
-      try {
-        const msg = JSON.parse(event.data as string) as {
-          type?: string;
-          roomId?: string;
-          peers?: CallPeerInfo[];
-        };
-        if (
-          msg.type === "room-state" &&
-          msg.roomId === activeRoomId &&
-          Array.isArray(msg.peers)
-        ) {
-          setRoomCallPeers(msg.peers);
-        }
-      } catch {
-        // ignore malformed state frame
-      }
-    };
-
-    ws.onerror = () => startPolling();
-    ws.onclose = () => startPolling();
+    );
 
     return () => {
       active = false;
-      clearTimeout(wsTimer);
-      if (pollTimer) clearInterval(pollTimer);
-      try {
-        ws.close();
-      } catch {
-        // ignore cleanup error
-      }
+      unsubPeers();
     };
   }, [profile?.uid, activeRoomId, activeRoomKind]);
 
@@ -2916,6 +2883,23 @@ export function DiscussionsView({
         .filter((u) => u && u !== profile.uid);
     }
     if (activeRoom.kind === "chamber") {
+      if (activeChamberRoom && activeChamberRoom.id !== DEFAULT_CHAMBER_ROOM_ID) {
+        const uidSet = new Set<string>();
+        if (activeChamberRoom.creatorUid && activeChamberRoom.creatorUid !== profile.uid) {
+          uidSet.add(activeChamberRoom.creatorUid);
+        }
+        for (const u of activeChamberRoom.adminUids ?? []) {
+          if (u && u !== profile.uid) uidSet.add(u);
+        }
+        for (const u of activeChamberRoom.participantUids ?? []) {
+          if (u && u !== profile.uid) uidSet.add(u);
+        }
+        for (const p of activeChamberRoom.participants ?? []) {
+          if (p.uid && p.uid !== profile.uid) uidSet.add(p.uid);
+        }
+        const list = Array.from(uidSet);
+        return list.length <= 30 ? list : [];
+      }
       const chamberMembers = memberDirectory.filter(
         (m) =>
           m.uid !== profile.uid &&

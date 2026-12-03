@@ -35,7 +35,9 @@ import { AppNavTab, TopBar } from "./components/TopBar";
 import { CURATED_ARTICLES } from "./data/articles";
 import {
   auth,
+  cancelCallInvitesForRoom,
   createAccountWithEmail,
+  createCallInvite,
   createOrOpenPrivateChat,
   deleteCurrentUserAccount,
   deleteEssaySubmission,
@@ -47,6 +49,7 @@ import {
   loadOrCreateUserAccount,
   markEssaySharedPlatform,
   publishEssay,
+  respondToCallInvite,
   saveUserAiChat,
   saveUserCustomArticle,
   saveUserFlashcard,
@@ -59,6 +62,7 @@ import {
   submitModerationAppeal,
   subscribeDiscussions,
   subscribeFounderNotices,
+  subscribeIncomingCallInvites,
   subscribeOwnRoleGrant,
   subscribePublishedArticles,
   subscribeUserAiChats,
@@ -72,7 +76,6 @@ import {
 } from "./firebase";
 import {
   AiChatSession,
-  AppNotification,
   AppUserDirectoryEntry,
   ArticleMediaItem,
   DiscussionThread,
@@ -96,21 +99,14 @@ import {
 } from "./services/backgroundSync";
 import {
   checkAndTriggerDailyStudyReminder,
-  clearNotifications,
-  deleteNotification,
   getNotificationPrefs,
-  getNotifications,
-  getUnreadNotificationCount,
-  markAllNotificationsRead,
-  markNotificationRead,
   pushAppNotification,
   subscribeNotificationPrefs,
-  subscribeNotifications,
   triggerIncomingCallSystemNotification,
-  updateNotificationPrefs,
 } from "./services/notifications";
 
 interface IncomingCallInvite {
+  inviteId?: string;
   callId: string;
   roomId: string;
   roomKind: "private" | "public" | "chamber";
@@ -316,13 +312,12 @@ export default function App() {
   const globalCallWsRef = useRef<WebSocket | null>(null);
   const dismissedCallIdsRef = useRef<Set<string>>(new Set());
   const notifiedCallIdsRef = useRef<Set<string>>(new Set());
-  const [notifications, setNotifications] = useState<AppNotification[]>(() =>
-    getNotifications()
-  );
+  const activeOutgoingInviteIdRef = useRef<string | null>(null);
+  const firestoreInvitesRef = useRef<IncomingCallInvite[]>([]);
+  const serverInvitesRef = useRef<IncomingCallInvite[]>([]);
   const [notificationPrefs, setNotificationPrefs] = useState<NotificationPrefs>(
     () => getNotificationPrefs()
   );
-  const [notifOpenRequest, setNotifOpenRequest] = useState(0);
 
   const pendingDeepLinkRef = useRef<string | null>(
     typeof window !== "undefined"
@@ -388,10 +383,8 @@ export default function App() {
   notificationPrefsRef.current = notificationPrefs;
 
   useEffect(() => {
-    const unsubNotifs = subscribeNotifications(setNotifications);
     const unsubPrefs = subscribeNotificationPrefs(setNotificationPrefs);
     return () => {
-      unsubNotifs();
       unsubPrefs();
     };
   }, []);
@@ -967,11 +960,6 @@ export default function App() {
     [studySecondsByDate]
   );
 
-  const unreadNotificationsCount = useMemo(
-    () => getUnreadNotificationCount(notifications),
-    [notifications]
-  );
-
   // Handle initial URL view/action/thread query params (e.g., from PWA app shortcuts)
   useEffect(() => {
     if (!profile) return;
@@ -1063,8 +1051,37 @@ export default function App() {
   }, [profile?.uid]);
 
   const sendCallRespond = useCallback(
-    (roomId: string, action: "answer" | "decline" | "cancel") => {
+    (
+      roomId: string,
+      action: "answer" | "decline" | "cancel",
+      inviteId?: string
+    ) => {
       const uid = profileRef.current?.uid;
+      if (uid && inviteId) {
+        void respondToCallInvite({
+          inviteId,
+          uid,
+          status:
+            action === "answer"
+              ? "answered"
+              : action === "decline"
+              ? "declined"
+              : "cancelled",
+        });
+      }
+      if (uid && action === "cancel") {
+        const outgoingId = activeOutgoingInviteIdRef.current;
+        if (outgoingId) {
+          activeOutgoingInviteIdRef.current = null;
+          void respondToCallInvite({
+            inviteId: outgoingId,
+            uid,
+            status: "cancelled",
+          });
+        }
+        void cancelCallInvitesForRoom(roomId, uid);
+      }
+
       const ws = globalCallWsRef.current;
       if (ws && ws.readyState === WebSocket.OPEN) {
         try {
@@ -1093,9 +1110,26 @@ export default function App() {
     if (!currentProfile?.uid || !call.targetUids || call.targetUids.length === 0) {
       return;
     }
+    const callId = `call-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const inviteId = `inv-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    activeOutgoingInviteIdRef.current = inviteId;
+
+    void createCallInvite({
+      inviteId,
+      callId,
+      roomId: call.roomId,
+      roomKind: call.roomKind,
+      roomTitle: call.roomTitle,
+      mode: call.mode,
+      callerUid: currentProfile.uid,
+      callerName: currentProfile.displayName,
+      callerAvatarUrl: currentProfile.avatarUrl,
+      targetUids: call.targetUids,
+    }).catch(() => {});
+
     const payload = {
       type: "ring-call",
-      callId: `call-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      callId,
       roomId: call.roomId,
       roomKind: call.roomKind,
       roomTitle: call.roomTitle,
@@ -1123,7 +1157,7 @@ export default function App() {
   const answerIncomingCall = useCallback(
     (inv: IncomingCallInvite) => {
       dismissedCallIdsRef.current.add(inv.callId);
-      sendCallRespond(inv.roomId, "answer");
+      sendCallRespond(inv.roomId, "answer", inv.inviteId);
       setIncomingCall(null);
       setRingtoneMuted(false);
       setActiveArticleId(null);
@@ -1149,17 +1183,19 @@ export default function App() {
   const declineIncomingCall = useCallback(
     (inv: IncomingCallInvite) => {
       dismissedCallIdsRef.current.add(inv.callId);
-      sendCallRespond(inv.roomId, "decline");
+      sendCallRespond(inv.roomId, "decline", inv.inviteId);
       setIncomingCall((prev) => (prev?.callId === inv.callId ? null : prev));
       setRingtoneMuted(false);
     },
     [sendCallRespond]
   );
 
-  // Global App-Wide Incoming Call WebSocket & Polling Listener
+  // Global App-Wide Incoming Call Listener (Firestore Primary + WebSocket/Polling Boost)
   useEffect(() => {
     const uid = profile?.uid;
     if (!uid) {
+      firestoreInvitesRef.current = [];
+      serverInvitesRef.current = [];
       setIncomingCall(null);
       return;
     }
@@ -1169,9 +1205,17 @@ export default function App() {
     let reconnectTimer: number | null = null;
     let pingTimer: number | null = null;
 
-    const processInvites = (invites: IncomingCallInvite[], fromPoll = false) => {
+    const reconcileInvites = () => {
       if (disposed) return;
-      const eligible = invites
+      const byCallId = new Map<string, IncomingCallInvite>();
+      for (const inv of serverInvitesRef.current) {
+        if (inv && inv.callId) byCallId.set(inv.callId, inv);
+      }
+      for (const inv of firestoreInvitesRef.current) {
+        if (inv && inv.callId) byCallId.set(inv.callId, inv);
+      }
+
+      const eligible = Array.from(byCallId.values())
         .filter(
           (inv) =>
             inv &&
@@ -1183,7 +1227,7 @@ export default function App() {
         .sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0));
 
       if (eligible.length === 0) {
-        if (fromPoll && incomingCallRef.current) {
+        if (incomingCallRef.current) {
           setIncomingCall(null);
         }
         return;
@@ -1191,7 +1235,13 @@ export default function App() {
 
       const nextInv = eligible[0];
       setIncomingCall((prev) => {
-        if (prev && prev.callId === nextInv.callId) return prev;
+        if (
+          prev &&
+          prev.callId === nextInv.callId &&
+          prev.inviteId === nextInv.inviteId
+        ) {
+          return prev;
+        }
         return nextInv;
       });
 
@@ -1220,6 +1270,27 @@ export default function App() {
       }
     };
 
+    const unsubFirestoreInvites = subscribeIncomingCallInvites(
+      uid,
+      (fsInvites) => {
+        firestoreInvitesRef.current = fsInvites.map((inv) => ({
+          inviteId: inv.id,
+          callId: inv.callId,
+          roomId: inv.roomId,
+          roomKind: inv.roomKind,
+          roomTitle: inv.roomTitle,
+          mode: inv.mode,
+          callerUid: inv.callerUid,
+          callerName: inv.callerName,
+          callerAvatarUrl: inv.callerAvatarUrl,
+          targetUids: inv.targetUids,
+          createdAtMs: inv.createdAtMs,
+        }));
+        reconcileInvites();
+      },
+      () => {}
+    );
+
     const connectWs = () => {
       if (disposed) return;
       try {
@@ -1243,23 +1314,36 @@ export default function App() {
               callId?: string;
             };
             if (data.type === "incoming-call" && data.invite) {
-              processInvites([data.invite], false);
+              const incoming = data.invite;
+              serverInvitesRef.current = [
+                incoming,
+                ...serverInvitesRef.current.filter(
+                  (i) => i.callId !== incoming.callId
+                ),
+              ];
+              reconcileInvites();
             } else if (
               data.type === "incoming-calls" &&
               Array.isArray(data.invites)
             ) {
-              processInvites(data.invites, false);
+              serverInvitesRef.current = data.invites;
+              reconcileInvites();
             } else if (data.type === "call-ended") {
-              setIncomingCall((prev) => {
-                if (!prev) return null;
-                if (
-                  (data.callId && prev.callId === data.callId) ||
-                  (data.roomId && prev.roomId === data.roomId)
-                ) {
-                  return null;
-                }
-                return prev;
-              });
+              serverInvitesRef.current = serverInvitesRef.current.filter(
+                (i) =>
+                  !(
+                    (data.callId && i.callId === data.callId) ||
+                    (data.roomId && i.roomId === data.roomId)
+                  )
+              );
+              firestoreInvitesRef.current = firestoreInvitesRef.current.filter(
+                (i) =>
+                  !(
+                    (data.callId && i.callId === data.callId) ||
+                    (data.roomId && i.roomId === data.roomId)
+                  )
+              );
+              reconcileInvites();
             }
           } catch {
             // ignore malformed WS frame
@@ -1290,7 +1374,8 @@ export default function App() {
           invites?: IncomingCallInvite[];
         };
         if (Array.isArray(data.invites)) {
-          processInvites(data.invites, true);
+          serverInvitesRef.current = data.invites;
+          reconcileInvites();
         }
       } catch {
         // ignore transient poll error
@@ -1310,6 +1395,9 @@ export default function App() {
 
     return () => {
       disposed = true;
+      unsubFirestoreInvites();
+      firestoreInvitesRef.current = [];
+      serverInvitesRef.current = [];
       window.clearInterval(pollInterval);
       if (pingTimer) window.clearInterval(pingTimer);
       if (reconnectTimer) window.clearTimeout(reconnectTimer);
@@ -2185,19 +2273,9 @@ export default function App() {
             activeTab={activeTab}
             isReading={Boolean(activeArticle)}
             profile={profile}
-            notifications={notifications}
-            unreadNotificationsCount={unreadNotificationsCount}
-            notificationPrefs={notificationPrefs}
-            notificationOpenRequest={notifOpenRequest}
             onSelectTab={handleSelectTab}
             onOpenAuth={handleOpenAuth}
             onOpenImport={() => setImportOpen(true)}
-            onUpdateNotificationPrefs={updateNotificationPrefs}
-            onMarkNotificationRead={markNotificationRead}
-            onMarkAllNotificationsRead={markAllNotificationsRead}
-            onDeleteNotification={deleteNotification}
-            onClearNotifications={clearNotifications}
-            onNavigateNotification={navigateFromNotification}
           />
         )}
 
@@ -2288,6 +2366,7 @@ export default function App() {
           <DiscussionCallPanel
             key={`${activeCall.roomId}`}
             roomId={activeCall.roomId}
+            roomKind={activeCall.roomKind}
             roomTitle={activeCall.roomTitle}
             profile={profile}
             initialMode={activeCall.mode}
@@ -2536,7 +2615,6 @@ export default function App() {
               todayStudySeconds={todayStudySeconds}
               dailyGoalMinutes={dailyGoalMinutes}
               currentStreakDays={currentStreakDays}
-              unreadNotificationsCount={unreadNotificationsCount}
               isSyncingFeed={isSyncingFeed}
               feedSyncedCount={feedSyncedCount}
               onSyncFeed={() => void syncSubstackFeed()}
@@ -2561,7 +2639,6 @@ export default function App() {
               onOpenSummarizer={() => setSummarizerOpen(true)}
               onOpenPublishEssay={() => setPublishOpen(true)}
               onUpdateDailyGoal={handleUpdateDailyGoal}
-              onOpenNotifications={() => setNotifOpenRequest((n) => n + 1)}
               requestedShelfSubTab={requestedShelfSubTab}
               onOpenShelf={(subTab = "saved") => {
                 setActiveArticleId(null);

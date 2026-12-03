@@ -65,6 +65,13 @@ export function FounderUsersView({
     useState<InspectableMemberProfile | null>(null);
 
   useEffect(() => {
+    if (profile.role !== "founder") {
+      setUsers([]);
+      setGrants([]);
+      setModerations({});
+      setLoadingUsers(false);
+      return;
+    }
     const unsubUsers = subscribeAllUsersForFounder(
       (rows) => {
         setUsers(rows);
@@ -99,7 +106,7 @@ export function FounderUsersView({
       unsubModerations();
       clearInterval(tick);
     };
-  }, []);
+  }, [profile.role]);
 
   const onlineCount = useMemo(
     () =>

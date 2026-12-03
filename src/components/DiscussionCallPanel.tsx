@@ -2,19 +2,16 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   AlertCircle,
   ChevronDown,
-  ChevronUp,
   Loader2,
   Lock,
   Maximize2,
   Mic,
   MicOff,
-  Minimize2,
   MoreHorizontal,
   Phone,
   PhoneOff,
   PictureInPicture2,
   UserPlus,
-  Users,
   Video,
   VideoOff,
   Volume2,
@@ -22,14 +19,28 @@ import {
   X,
 } from "lucide-react";
 import { StudentProfile } from "../types/journal";
-import { subscribeMemberDirectory } from "../firebase";
+import {
+  createCallInvite,
+  deleteFirestoreCallSignal,
+  FirestoreCallPeer,
+  joinFirestoreCallRoom,
+  leaveFirestoreCallRoom,
+  sanitizeCallId,
+  sendFirestoreCallSignal,
+  subscribeCallRoomPeers,
+  subscribeIncomingCallSignals,
+  subscribeMemberDirectory,
+  updateFirestoreCallPeer,
+} from "../firebase";
 
 function formatCallDuration(totalSeconds: number): string {
   const safe = Math.max(0, Math.floor(totalSeconds));
   const hrs = Math.floor(safe / 3600);
   const mins = String(Math.floor((safe % 3600) / 60)).padStart(2, "0");
   const secs = String(safe % 60).padStart(2, "0");
-  return hrs > 0 ? `${String(hrs).padStart(2, "0")}:${mins}:${secs}` : `${mins}:${secs}`;
+  return hrs > 0
+    ? `${String(hrs).padStart(2, "0")}:${mins}:${secs}`
+    : `${mins}:${secs}`;
 }
 
 export interface CallPeerInfo {
@@ -46,6 +57,7 @@ export interface CallPeerInfo {
 
 interface DiscussionCallPanelProps {
   roomId: string;
+  roomKind?: "public" | "private" | "chamber";
   roomTitle: string;
   profile: StudentProfile;
   initialMode: "audio" | "video";
@@ -64,16 +76,41 @@ interface RemoteMediaEntry {
   relayAudioReceiving: boolean;
 }
 
-const RTC_CONFIG: RTCConfiguration = {
-  iceServers: [
+function getRtcConfig(): RTCConfiguration {
+  const iceServers: RTCIceServer[] = [
     { urls: "stun:stun.l.google.com:19302" },
     { urls: "stun:stun1.l.google.com:19302" },
     { urls: "stun:stun2.l.google.com:19302" },
+    { urls: "stun:stun3.l.google.com:19302" },
+    { urls: "stun:stun4.l.google.com:19302" },
     { urls: "stun:stun.cloudflare.com:3478" },
-  ],
-  iceCandidatePoolSize: 4,
-  bundlePolicy: "max-bundle",
-};
+  ];
+
+  const turnUrlsRaw = import.meta.env.VITE_TURN_URLS as string | undefined;
+  const turnUsername = import.meta.env.VITE_TURN_USERNAME as string | undefined;
+  const turnCredential = import.meta.env.VITE_TURN_CREDENTIAL as
+    | string
+    | undefined;
+  if (turnUrlsRaw && turnUrlsRaw.trim()) {
+    const urls = turnUrlsRaw
+      .split(",")
+      .map((u) => u.trim())
+      .filter(Boolean);
+    if (urls.length > 0) {
+      iceServers.push({
+        urls,
+        ...(turnUsername ? { username: turnUsername } : {}),
+        ...(turnCredential ? { credential: turnCredential } : {}),
+      });
+    }
+  }
+
+  return {
+    iceServers,
+    iceCandidatePoolSize: 6,
+    bundlePolicy: "max-bundle",
+  };
+}
 
 function downsampleTo16k(
   samples: Float32Array,
@@ -132,6 +169,7 @@ function VideoTile({
   relayVideoUrl,
   relayAudioReceiving = false,
   muted = false,
+  speakerMuted = false,
   mirror = false,
   compact = false,
   audioOnlyCompact = false,
@@ -150,6 +188,7 @@ function VideoTile({
   relayVideoUrl?: string | null;
   relayAudioReceiving?: boolean;
   muted?: boolean;
+  speakerMuted?: boolean;
   mirror?: boolean;
   compact?: boolean;
   audioOnlyCompact?: boolean;
@@ -235,10 +274,11 @@ function VideoTile({
   useEffect(() => {
     const el = audioRef.current;
     if (muted || !el) return;
-    el.srcObject = stream;
-    // Mute the P2P <audio> tag only if relay is actively playing for this peer before P2P locks in
-    el.muted = !isP2pConnected && relayAudioReceiving;
-    if (stream && liveAudioTracks > 0) {
+    if (el.srcObject !== stream) {
+      el.srcObject = stream;
+    }
+    el.muted = speakerMuted || (!isP2pConnected && relayAudioReceiving);
+    if (stream && liveAudioTracks > 0 && !el.muted) {
       void el.play().catch(() => {
         onAudioAutoplayBlocked?.();
       });
@@ -246,6 +286,7 @@ function VideoTile({
   }, [
     stream,
     muted,
+    speakerMuted,
     liveAudioTracks,
     isP2pConnected,
     relayAudioReceiving,
@@ -281,13 +322,17 @@ function VideoTile({
     .join("");
 
   if (hiddenAudioOnly) {
-    return !muted ? <audio ref={audioRef} autoPlay playsInline className="hidden" /> : null;
+    return !muted ? (
+      <audio ref={audioRef} autoPlay playsInline className="hidden" />
+    ) : null;
   }
 
   if (audioOnlyCompact && !showDirectVideo && !showRelayVideo) {
     return (
       <div className="relative overflow-hidden border border-neutral-800/90 bg-neutral-950 text-white rounded-xl px-2.5 py-1.5 flex items-center justify-between gap-2 min-h-[48px]">
-        {!muted && <audio ref={audioRef} autoPlay playsInline className="hidden" />}
+        {!muted && (
+          <audio ref={audioRef} autoPlay playsInline className="hidden" />
+        )}
         <div className="flex items-center gap-2 min-w-0">
           <div className="w-8 h-8 rounded-full bg-white text-black font-display font-semibold text-[11px] flex items-center justify-center shrink-0">
             {initials || "TJR"}
@@ -311,7 +356,11 @@ function VideoTile({
           }`}
           title={isMicMuted ? "Microphone muted" : "Microphone active"}
         >
-          {isMicMuted ? <MicOff className="w-3 h-3" /> : <Mic className="w-3 h-3" />}
+          {isMicMuted ? (
+            <MicOff className="w-3 h-3" />
+          ) : (
+            <Mic className="w-3 h-3" />
+          )}
         </span>
       </div>
     );
@@ -329,7 +378,9 @@ function VideoTile({
               : "rounded-xl w-full aspect-video border border-neutral-800/90"
       }`}
     >
-      {!muted && <audio ref={audioRef} autoPlay playsInline className="hidden" />}
+      {!muted && (
+        <audio ref={audioRef} autoPlay playsInline className="hidden" />
+      )}
 
       {showDirectVideo ? (
         <video
@@ -360,7 +411,11 @@ function VideoTile({
           </div>
           {!compact && (
             <p className="text-[11px] font-medium text-neutral-300">
-              {isVideoOff ? "Voice Only" : "Connecting Video..."}
+              {isVideoOff
+                ? "Voice Only"
+                : isP2pConnected
+                  ? "Camera Off"
+                  : "Connecting Video..."}
             </p>
           )}
         </div>
@@ -452,6 +507,7 @@ async function getUserMediaWithTimeout(
 
 export function DiscussionCallPanel({
   roomId,
+  roomKind = "public",
   roomTitle,
   profile,
   initialMode,
@@ -469,7 +525,6 @@ export function DiscussionCallPanel({
     string | null
   >(null);
   const [joinNonce, setJoinNonce] = useState(0);
-  const [forceTakeoverNext, setForceTakeoverNext] = useState(false);
 
   const [listenOnly, setListenOnly] = useState(false);
   const [audioAutoplayBlocked, setAudioAutoplayBlocked] = useState(false);
@@ -477,36 +532,16 @@ export function DiscussionCallPanel({
   const [participantsOpen, setParticipantsOpen] = useState(false);
   const [addUserSearch, setAddUserSearch] = useState("");
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
-  const [directoryMembers, setDirectoryMembers] = useState<Array<{ uid: string; displayName: string; lawLevel: string; country?: string; avatarUrl?: string }>>([]);
+  const [directoryMembers, setDirectoryMembers] = useState<
+    Array<{
+      uid: string;
+      displayName: string;
+      lawLevel: string;
+      country?: string;
+      avatarUrl?: string;
+    }>
+  >([]);
   const [ringingUids, setRingingUids] = useState<string[]>([]);
-
-  useEffect(() => {
-    if (!participantsOpen) return;
-    const unsub = subscribeMemberDirectory(
-      (items) => setDirectoryMembers(items),
-      () => setDirectoryMembers([])
-    );
-    return () => unsub();
-  }, [participantsOpen]);
-
-  const handleRingUser = async (targetUid: string) => {
-    setRingingUids((prev) => [...prev, targetUid]);
-    try {
-      await fetch("/api/calls/ring", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          roomId,
-          roomTitle,
-          mode: callMode,
-          callerUid: profile.uid,
-          callerName: profile.displayName,
-          callerAvatarUrl: profile.avatarUrl,
-          targetUids: [targetUid],
-        }),
-      });
-    } catch {}
-  };
   const [speakerActive, setSpeakerActive] = useState(true);
   const [videoOff, setVideoOff] = useState(initialMode === "audio");
   const [localStream, setLocalStream] = useState<MediaStream | null>(null);
@@ -516,29 +551,42 @@ export function DiscussionCallPanel({
   const [callActiveTimeMs, setCallActiveTimeMs] = useState<number | null>(null);
   const [callSeconds, setCallSeconds] = useState<number>(0);
 
+  // Refs synced every render so signaling callbacks never go stale or force reconnect loops
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+  const profileRef = useRef(profile);
+  profileRef.current = profile;
   const initialModeRef = useRef(initialMode);
   const peerIdRef = useRef(
-    `peer-${profile.uid.slice(0, 8)}-${Math.random().toString(36).slice(2, 7)}`
+    sanitizeCallId(
+      `peer-${profile.uid.slice(0, 8)}-${Date.now().toString(36)}-${Math.random()
+        .toString(36)
+        .slice(2, 6)}`
+    )
   );
-  const transportModeRef = useRef<"ws" | "http">("ws");
+  const myJoinedAtMsRef = useRef<number>(Date.now());
   const terminatedRef = useRef(false);
   const wsRef = useRef<WebSocket | null>(null);
-  const pollTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const wsPingTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const pollSeqRef = useRef(0);
+  const firestoreHeartbeatTimerRef = useRef<ReturnType<typeof setInterval> | null>(
+    null
+  );
   const localStreamRef = useRef<MediaStream | null>(null);
   const pcsRef = useRef<Map<string, RTCPeerConnection>>(new Map());
+  const peerUidsRef = useRef<Map<string, string>>(new Map());
   const remoteStreamsRef = useRef<Map<string, MediaStream>>(new Map());
   const makingOfferRef = useRef<Map<string, boolean>>(new Map());
+  const iceRestartAttemptsRef = useRef<Map<string, number>>(new Map());
   const pendingIceRef = useRef<Map<string, RTCIceCandidateInit[]>>(new Map());
+  const signalQueuesRef = useRef<Map<string, Promise<void>>>(new Map());
+  const processedSignalIdsRef = useRef<Set<string>>(new Set());
   const mountedRef = useRef(true);
 
-  // Relay audio/video capture & playback refs
+  // Relay fallback & speaker refs
   const micMutedRef = useRef(false);
   const videoOffRef = useRef(initialMode === "audio");
   const callModeRef = useRef<"audio" | "video">(initialMode);
+  const speakerActiveRef = useRef(true);
   const remotePeersRef = useRef<Record<string, RemoteMediaEntry>>({});
   const peerJoinedAtRef = useRef<Map<string, number>>(new Map());
   const lastRelayAudioAtRef = useRef<Map<string, number>>(new Map());
@@ -554,13 +602,62 @@ export function DiscussionCallPanel({
   micMutedRef.current = micMuted;
   videoOffRef.current = videoOff;
   callModeRef.current = callMode;
+  speakerActiveRef.current = speakerActive;
   remotePeersRef.current = remotePeers;
+
+  useEffect(() => {
+    if (!participantsOpen) return;
+    const unsub = subscribeMemberDirectory(
+      (items) => setDirectoryMembers(items),
+      () => setDirectoryMembers([])
+    );
+    return () => unsub();
+  }, [participantsOpen]);
+
+  const handleRingUser = async (targetUid: string) => {
+    setRingingUids((prev) =>
+      prev.includes(targetUid) ? prev : [...prev, targetUid]
+    );
+    const callId = `call-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    // Cross-device Firestore invite (primary)
+    void createCallInvite({
+      callId,
+      roomId,
+      roomKind,
+      roomTitle,
+      mode: callModeRef.current,
+      callerUid: profile.uid,
+      callerName: profile.displayName,
+      callerAvatarUrl: profile.avatarUrl,
+      targetUids: [targetUid],
+    }).catch(() => {});
+
+    // Local pod WS/HTTP boost
+    try {
+      await fetch("/api/calls/ring", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          callId,
+          roomId,
+          roomKind,
+          roomTitle,
+          mode: callModeRef.current,
+          callerUid: profile.uid,
+          callerName: profile.displayName,
+          callerAvatarUrl: profile.avatarUrl,
+          targetUids: [targetUid],
+        }),
+      });
+    } catch {
+      // ignore if endpoint unreachable across instances
+    }
+  };
 
   const isPeerBidirectionalP2p = useCallback((entry: RemoteMediaEntry) => {
     const localConnected =
       entry.iceState === "connected" || entry.iceState === "completed";
     if (!localConnected) return false;
-    // Wait until the remote peer also confirms P2P connectivity back to us before stopping relay!
     const remoteList = entry.peer.p2pPeers;
     if (Array.isArray(remoteList)) {
       return remoteList.includes(peerIdRef.current);
@@ -578,7 +675,7 @@ export function DiscussionCallPanel({
       return (
         entry.iceState === "failed" ||
         entry.iceState === "disconnected" ||
-        now - joinedAt > 1500
+        now - joinedAt > 2000
       );
     });
   }, [isPeerBidirectionalP2p]);
@@ -682,7 +779,8 @@ export function DiscussionCallPanel({
       if (stream && stream.getAudioTracks().length > 0) {
         try {
           const ctx =
-            relayAudioCtxRef.current && relayAudioCtxRef.current.state !== "closed"
+            relayAudioCtxRef.current &&
+            relayAudioCtxRef.current.state !== "closed"
               ? relayAudioCtxRef.current
               : new AudioContext();
           relayAudioCtxRef.current = ctx;
@@ -773,6 +871,7 @@ export function DiscussionCallPanel({
 
   const playRelayedAudioChunk = useCallback(
     (fromPeerId: string, base64Audio: string) => {
+      if (!speakerActiveRef.current) return;
       const entry = remotePeersRef.current[fromPeerId];
       if (entry && isPeerBidirectionalP2p(entry)) {
         return;
@@ -843,57 +942,181 @@ export function DiscussionCallPanel({
     return ids;
   }, []);
 
-  const sendSignalPayload = useCallback(
-    async (payload: Record<string, unknown>) => {
-      if (
-        transportModeRef.current === "ws" &&
-        wsRef.current?.readyState === WebSocket.OPEN
-      ) {
-        wsRef.current.send(JSON.stringify(payload));
-        return;
+  const broadcastMediaState = useCallback(
+    async (overrides?: {
+      muted?: boolean;
+      videoOff?: boolean;
+      mode?: "audio" | "video";
+      p2pPeers?: string[];
+    }) => {
+      const nextMuted = overrides?.muted ?? micMutedRef.current;
+      const nextVideoOff = overrides?.videoOff ?? videoOffRef.current;
+      const nextMode = overrides?.mode ?? callModeRef.current;
+      const nextP2pPeers = overrides?.p2pPeers ?? getConnectedPeerIds();
+
+      void updateFirestoreCallPeer({
+        roomId,
+        peerId: peerIdRef.current,
+        muted: nextMuted,
+        videoOff: nextVideoOff,
+        mode: nextMode,
+        p2pPeers: nextP2pPeers,
+      });
+
+      if (wsRef.current?.readyState === WebSocket.OPEN) {
+        try {
+          wsRef.current.send(
+            JSON.stringify({
+              type: "media-state",
+              muted: nextMuted,
+              videoOff: nextVideoOff,
+              mode: nextMode,
+              p2pPeers: nextP2pPeers,
+            })
+          );
+        } catch {
+          // non-fatal
+        }
+      }
+    },
+    [getConnectedPeerIds, roomId]
+  );
+
+  const sendDirectSignal = useCallback(
+    async (
+      targetPeerId: string,
+      targetUid: string,
+      signal: {
+        sdp?: RTCSessionDescriptionInit | null;
+        candidate?: RTCIceCandidateInit | null;
+      }
+    ) => {
+      if (terminatedRef.current) return;
+      const resolvedUid = targetUid || peerUidsRef.current.get(targetPeerId) || "";
+      const kind: "offer" | "answer" | "candidate" = signal.sdp
+        ? signal.sdp.type === "offer"
+          ? "offer"
+          : "answer"
+        : "candidate";
+
+      // Primary: reliable cross-device Firestore signal packet
+      if (resolvedUid) {
+        await sendFirestoreCallSignal({
+          roomId,
+          fromPeerId: peerIdRef.current,
+          fromUid: profileRef.current.uid,
+          toPeerId: targetPeerId,
+          toUid: resolvedUid,
+          kind,
+          payload: signal,
+        });
       }
 
-      const type = String(payload.type || "");
-      if (type === "signal") {
-        await fetch("/api/calls/signal", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            roomId,
-            peerId: peerIdRef.current,
-            targetPeerId: payload.targetPeerId,
-            signal: payload.signal,
-          }),
-        }).catch(() => {});
-      } else if (type === "media-state") {
-        await fetch("/api/calls/media-state", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            roomId,
-            peerId: peerIdRef.current,
-            muted: payload.muted,
-            videoOff: payload.videoOff,
-            mode: payload.mode,
-            p2pPeers: payload.p2pPeers,
-          }),
-        }).catch(() => {});
+      // Secondary fast local-pod WS boost (if same container)
+      if (wsRef.current?.readyState === WebSocket.OPEN) {
+        try {
+          wsRef.current.send(
+            JSON.stringify({
+              type: "signal",
+              roomId,
+              targetPeerId,
+              signal,
+            })
+          );
+        } catch {
+          // non-fatal
+        }
       }
     },
     [roomId]
   );
 
+  const syncLocalTracksToPc = useCallback(async (pc: RTCPeerConnection) => {
+    const stream = localStreamRef.current;
+    const audioTrack = stream?.getAudioTracks()[0] ?? null;
+    const videoTrack = stream?.getVideoTracks()[0] ?? null;
+
+    const transceivers = pc.getTransceivers();
+    let audioTr = transceivers.find(
+      (tr) =>
+        tr.receiver?.track?.kind === "audio" ||
+        tr.sender?.track?.kind === "audio"
+    );
+    let videoTr = transceivers.find(
+      (tr) =>
+        tr.receiver?.track?.kind === "video" ||
+        tr.sender?.track?.kind === "video"
+    );
+
+    if (audioTr) {
+      if (audioTrack) {
+        if (audioTr.sender.track !== audioTrack) {
+          await audioTr.sender.replaceTrack(audioTrack).catch(() => {});
+        }
+        audioTr.direction = "sendrecv";
+      } else {
+        audioTr.direction = "recvonly";
+      }
+    } else if (audioTrack && stream) {
+      pc.addTrack(audioTrack, stream);
+    } else {
+      pc.addTransceiver("audio", { direction: "recvonly" });
+    }
+
+    if (videoTr) {
+      if (videoTrack) {
+        if (videoTr.sender.track !== videoTrack) {
+          await videoTr.sender.replaceTrack(videoTrack).catch(() => {});
+        }
+        videoTr.direction = "sendrecv";
+      } else {
+        videoTr.direction = "recvonly";
+      }
+    } else if (videoTrack && stream) {
+      pc.addTrack(videoTrack, stream);
+    } else {
+      pc.addTransceiver("video", { direction: "recvonly" });
+    }
+  }, []);
+
+  const destroyPeerConnection = useCallback((targetPeerId: string) => {
+    const pc = pcsRef.current.get(targetPeerId);
+    if (pc) {
+      try {
+        pc.close();
+      } catch {
+        // ignore
+      }
+      pcsRef.current.delete(targetPeerId);
+    }
+    peerUidsRef.current.delete(targetPeerId);
+    remoteStreamsRef.current.delete(targetPeerId);
+    relayPlayNextRef.current.delete(targetPeerId);
+    makingOfferRef.current.delete(targetPeerId);
+    iceRestartAttemptsRef.current.delete(targetPeerId);
+    pendingIceRef.current.delete(targetPeerId);
+    peerJoinedAtRef.current.delete(targetPeerId);
+    lastRelayAudioAtRef.current.delete(targetPeerId);
+    signalQueuesRef.current.delete(targetPeerId);
+    setRemotePeers((prev) => {
+      if (!prev[targetPeerId]) return prev;
+      const copy = { ...prev };
+      delete copy[targetPeerId];
+      return copy;
+    });
+  }, []);
+
   const cleanupCall = useCallback(() => {
     terminatedRef.current = true;
     stopRelayEngines();
 
-    if (pollTimerRef.current) {
-      clearInterval(pollTimerRef.current);
-      pollTimerRef.current = null;
-    }
     if (wsPingTimerRef.current) {
       clearInterval(wsPingTimerRef.current);
       wsPingTimerRef.current = null;
+    }
+    if (firestoreHeartbeatTimerRef.current) {
+      clearInterval(firestoreHeartbeatTimerRef.current);
+      firestoreHeartbeatTimerRef.current = null;
     }
 
     pcsRef.current.forEach((pc) => {
@@ -904,11 +1127,15 @@ export function DiscussionCallPanel({
       }
     });
     pcsRef.current.clear();
+    peerUidsRef.current.clear();
     remoteStreamsRef.current.clear();
     makingOfferRef.current.clear();
+    iceRestartAttemptsRef.current.clear();
     pendingIceRef.current.clear();
     peerJoinedAtRef.current.clear();
     lastRelayAudioAtRef.current.clear();
+    signalQueuesRef.current.clear();
+    processedSignalIdsRef.current.clear();
 
     if (wsRef.current) {
       try {
@@ -920,14 +1147,9 @@ export function DiscussionCallPanel({
         // ignore ws close
       }
       wsRef.current = null;
-    } else if (transportModeRef.current === "http") {
-      void fetch("/api/calls/leave", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ roomId, peerId: peerIdRef.current }),
-        keepalive: true,
-      }).catch(() => {});
     }
+
+    void leaveFirestoreCallRoom(roomId, peerIdRef.current);
 
     if (localStreamRef.current) {
       localStreamRef.current.getTracks().forEach((t) => t.stop());
@@ -935,32 +1157,11 @@ export function DiscussionCallPanel({
     }
   }, [roomId, stopRelayEngines]);
 
-  const joinedRemotePeers = Object.values(remotePeers).filter(
-    (entry) =>
-      entry.peer.peerId !== peerIdRef.current &&
-      (!profile.uid || entry.peer.uid !== profile.uid)
-  );
-  const hasJoinedParticipant =
-    joinedRemotePeers.length > 0 && !isConnecting && !duplicateAccountError;
-
-  useEffect(() => {
-    if (!hasJoinedParticipant) {
-      setCallActiveTimeMs(null);
-      setCallSeconds(0);
-      return;
-    }
-    const startMs = callActiveTimeMs ?? Date.now();
-    if (!callActiveTimeMs) {
-      setCallActiveTimeMs(startMs);
-    }
-    const timer = setInterval(() => {
-      setCallSeconds(Math.max(0, Math.floor((Date.now() - startMs) / 1000)));
-    }, 1000);
-    return () => clearInterval(timer);
-  }, [hasJoinedParticipant, callActiveTimeMs]);
-
   const createPeerConnection = useCallback(
     (targetPeer: CallPeerInfo, isInitiator: boolean) => {
+      if (targetPeer.uid) {
+        peerUidsRef.current.set(targetPeer.peerId, targetPeer.uid);
+      }
       const existing = pcsRef.current.get(targetPeer.peerId);
       if (existing) return existing;
 
@@ -968,40 +1169,46 @@ export function DiscussionCallPanel({
         peerJoinedAtRef.current.set(targetPeer.peerId, Date.now());
       }
 
-      const pc = new RTCPeerConnection(RTC_CONFIG);
+      const pc = new RTCPeerConnection(getRtcConfig());
       pcsRef.current.set(targetPeer.peerId, pc);
 
-      if (isInitiator) {
-        const stream = localStreamRef.current;
-        const audioTracks = stream?.getAudioTracks() ?? [];
-        const videoTracks = stream?.getVideoTracks() ?? [];
-
-        if (audioTracks.length > 0 && stream) {
-          for (const t of audioTracks) pc.addTrack(t, stream);
-        } else {
-          pc.addTransceiver("audio", { direction: "recvonly" });
+      const sendOfferToPeer = async (iceRestart = false) => {
+        if (terminatedRef.current) return;
+        try {
+          if (pc.signalingState !== "stable") return;
+          if (makingOfferRef.current.get(targetPeer.peerId)) return;
+          makingOfferRef.current.set(targetPeer.peerId, true);
+          await syncLocalTracksToPc(pc);
+          const offer = await pc.createOffer(
+            iceRestart ? { iceRestart: true } : undefined
+          );
+          if (pc.signalingState !== "stable") return;
+          await pc.setLocalDescription(offer);
+          await sendDirectSignal(targetPeer.peerId, targetPeer.uid, {
+            sdp: pc.localDescription,
+          });
+        } catch {
+          // Ignore transient negotiation failure
+        } finally {
+          makingOfferRef.current.set(targetPeer.peerId, false);
         }
-
-        if (videoTracks.length > 0 && stream) {
-          for (const t of videoTracks) pc.addTrack(t, stream);
-        } else {
-          pc.addTransceiver("video", { direction: "recvonly" });
-        }
-      }
+      };
 
       pc.onicecandidate = (event) => {
         if (event.candidate) {
-          void sendSignalPayload({
-            type: "signal",
-            roomId,
-            targetPeerId: targetPeer.peerId,
-            signal: { candidate: event.candidate.toJSON() },
+          void sendDirectSignal(targetPeer.peerId, targetPeer.uid, {
+            candidate: event.candidate.toJSON(),
           });
         }
       };
 
+      pc.onnegotiationneeded = () => {
+        if (!isInitiator && !pc.remoteDescription) return;
+        void sendOfferToPeer(false);
+      };
+
       pc.ontrack = (event) => {
-        if (!mountedRef.current) return;
+        if (!mountedRef.current || terminatedRef.current) return;
         let combined = remoteStreamsRef.current.get(targetPeer.peerId);
         if (!combined) {
           combined = new MediaStream();
@@ -1032,29 +1239,8 @@ export function DiscussionCallPanel({
         }));
       };
 
-      const sendOfferToPeer = async (iceRestart = false) => {
-        try {
-          if (pc.signalingState !== "stable") return;
-          makingOfferRef.current.set(targetPeer.peerId, true);
-          const offer = await pc.createOffer(
-            iceRestart ? { iceRestart: true } : undefined
-          );
-          await pc.setLocalDescription(offer);
-          await sendSignalPayload({
-            type: "signal",
-            roomId,
-            targetPeerId: targetPeer.peerId,
-            signal: { sdp: pc.localDescription },
-          });
-        } catch {
-          // Ignore transient negotiation failure
-        } finally {
-          makingOfferRef.current.set(targetPeer.peerId, false);
-        }
-      };
-
       pc.oniceconnectionstatechange = () => {
-        if (!mountedRef.current) return;
+        if (!mountedRef.current || terminatedRef.current) return;
         const iceState = pc.iceConnectionState;
         setRemotePeers((prev) => {
           const entry = prev[targetPeer.peerId];
@@ -1064,15 +1250,16 @@ export function DiscussionCallPanel({
             [targetPeer.peerId]: { ...entry, iceState },
           };
         });
-        void sendSignalPayload({
-          type: "media-state",
-          muted: micMutedRef.current,
-          videoOff: videoOffRef.current,
-          mode: callModeRef.current,
-          p2pPeers: getConnectedPeerIds(),
-        });
-        if (iceState === "failed" && peerIdRef.current < targetPeer.peerId) {
-          void sendOfferToPeer(true);
+        void broadcastMediaState();
+
+        if (iceState === "connected" || iceState === "completed") {
+          iceRestartAttemptsRef.current.set(targetPeer.peerId, 0);
+        } else if (iceState === "failed") {
+          const attempts = iceRestartAttemptsRef.current.get(targetPeer.peerId) ?? 0;
+          if (attempts < 2 && peerIdRef.current < targetPeer.peerId) {
+            iceRestartAttemptsRef.current.set(targetPeer.peerId, attempts + 1);
+            void sendOfferToPeer(true);
+          }
         }
       };
 
@@ -1088,256 +1275,159 @@ export function DiscussionCallPanel({
 
       return pc;
     },
-    [getConnectedPeerIds, roomId, sendSignalPayload]
+    [broadcastMediaState, sendDirectSignal, syncLocalTracksToPc]
   );
 
-  const bindCalleeLocalTracks = useCallback(async (pc: RTCPeerConnection) => {
-    const stream = localStreamRef.current;
-    if (!stream) return;
-
-    const audioTrack = stream.getAudioTracks()[0];
-    const videoTrack = stream.getVideoTracks()[0];
-
-    for (const tr of pc.getTransceivers()) {
-      if (tr.receiver.track.kind === "audio" && audioTrack) {
-        if (tr.sender.track !== audioTrack) {
-          await tr.sender.replaceTrack(audioTrack);
-        }
-        tr.direction = "sendrecv";
-      } else if (tr.receiver.track.kind === "video" && videoTrack) {
-        if (tr.sender.track !== videoTrack) {
-          await tr.sender.replaceTrack(videoTrack);
-        }
-        tr.direction = "sendrecv";
-      }
-    }
-  }, []);
-
-  const handleSignalingMessage = useCallback(
-    async (data: {
-      type?: string;
-      error?: string;
-      reason?: string;
-      existingPeers?: CallPeerInfo[];
-      peers?: CallPeerInfo[];
-      peer?: CallPeerInfo;
-      peerId?: string;
-      fromPeerId?: string;
-      data?: string;
-      signal?: {
+  const handleWebRtcSignal = useCallback(
+    async (
+      fromPeerId: string,
+      fromUid: string,
+      signal: {
         sdp?: RTCSessionDescriptionInit;
         candidate?: RTCIceCandidateInit;
-      };
-    }) => {
-      if (!mountedRef.current) return;
-
-      if (data.type === "duplicate-account") {
-        cleanupCall();
-        setIsConnecting(false);
-        setDuplicateAccountError(
-          data.error ||
-            "This account is already in this call on another device or browser tab."
-        );
-        return;
       }
+    ) => {
+      if (!mountedRef.current || terminatedRef.current) return;
+      const knownPeer =
+        remotePeersRef.current[fromPeerId]?.peer ?? {
+          peerId: fromPeerId,
+          uid: fromUid || peerUidsRef.current.get(fromPeerId) || "",
+          displayName: "Member",
+          track: "LL.B.",
+          country: "Worldwide",
+          mode: "audio",
+          muted: false,
+          videoOff: true,
+        };
 
-      if (data.type === "room-full") {
-        cleanupCall();
-        setIsConnecting(false);
-        setCallError(
-          data.error ||
-            "This call has reached the maximum capacity of 32 participants."
-        );
-        return;
-      }
+      const pc =
+        pcsRef.current.get(fromPeerId) ??
+        createPeerConnection(knownPeer, false);
 
-      if (data.type === "kicked") {
-        cleanupCall();
-        setIsConnecting(false);
-        setCallError(
-          data.reason ||
-            "Your call session moved to another device signed in to this account."
-        );
-        return;
-      }
+      if (signal.sdp) {
+        const description = signal.sdp;
+        const polite = peerIdRef.current < fromPeerId;
+        const offerCollision =
+          description.type === "offer" &&
+          (Boolean(makingOfferRef.current.get(fromPeerId)) ||
+            pc.signalingState !== "stable");
 
-      if (data.type === "relay-audio" && data.fromPeerId && data.data) {
-        playRelayedAudioChunk(data.fromPeerId, data.data);
-        return;
-      }
-
-      if (data.type === "relay-video" && data.fromPeerId && data.data) {
-        const fromId = data.fromPeerId;
-        const frameUrl = data.data;
-        setRemotePeers((prev) => {
-          const entry = prev[fromId];
-          if (!entry) return prev;
-          return {
-            ...prev,
-            [fromId]: { ...entry, relayVideoUrl: frameUrl },
-          };
-        });
-        return;
-      }
-
-      if (data.type === "joined" && Array.isArray(data.existingPeers)) {
-        for (const peer of data.existingPeers) {
-          if (peer.peerId === peerIdRef.current) continue;
-          if (!peerJoinedAtRef.current.has(peer.peerId)) {
-            peerJoinedAtRef.current.set(peer.peerId, Date.now());
-          }
-          setRemotePeers((prev) => ({
-            ...prev,
-            [peer.peerId]: {
-              peer,
-              stream: prev[peer.peerId]?.stream ?? null,
-              relayVideoUrl: prev[peer.peerId]?.relayVideoUrl ?? null,
-              iceState: prev[peer.peerId]?.iceState ?? "new",
-              relayAudioReceiving:
-                prev[peer.peerId]?.relayAudioReceiving ?? false,
-            },
-          }));
-          createPeerConnection(peer, true);
+        if (offerCollision && !polite) {
+          return;
         }
-      } else if (data.type === "peer-joined" && data.peer) {
-        const joining = data.peer;
-        if (joining.peerId === peerIdRef.current) return;
-        peerJoinedAtRef.current.set(joining.peerId, Date.now());
-        setRemotePeers((prev) => ({
-          ...prev,
-          [joining.peerId]: {
-            peer: joining,
-            stream: prev[joining.peerId]?.stream ?? null,
-            relayVideoUrl: prev[joining.peerId]?.relayVideoUrl ?? null,
-            iceState: prev[joining.peerId]?.iceState ?? "new",
-            relayAudioReceiving:
-              prev[joining.peerId]?.relayAudioReceiving ?? false,
-          },
-        }));
-        createPeerConnection(joining, false);
-      } else if (data.type === "room-state" && Array.isArray(data.peers)) {
-        setRemotePeers((prev) => {
-          const next: Record<string, RemoteMediaEntry> = {};
-          const now = Date.now();
-          for (const p of data.peers!) {
-            if (p.peerId === peerIdRef.current) continue;
-            if (!peerJoinedAtRef.current.has(p.peerId)) {
-              peerJoinedAtRef.current.set(p.peerId, now);
-            }
-            const lastRelay = lastRelayAudioAtRef.current.get(p.peerId) ?? 0;
-            next[p.peerId] = {
-              peer: p,
-              stream: prev[p.peerId]?.stream ?? null,
-              relayVideoUrl: p.videoOff
-                ? null
-                : (prev[p.peerId]?.relayVideoUrl ?? null),
-              iceState: prev[p.peerId]?.iceState ?? "new",
-              relayAudioReceiving:
-                !p.muted && now - lastRelay < 2000,
-            };
-          }
-          return next;
-        });
-      } else if (data.type === "peer-left" && data.peerId) {
-        const pc = pcsRef.current.get(data.peerId);
-        if (pc) {
-          pc.close();
-          pcsRef.current.delete(data.peerId);
+
+        if (offerCollision && pc.signalingState !== "stable") {
+          await pc.setLocalDescription({ type: "rollback" }).catch(() => {});
         }
-        remoteStreamsRef.current.delete(data.peerId);
-        relayPlayNextRef.current.delete(data.peerId);
-        makingOfferRef.current.delete(data.peerId);
-        pendingIceRef.current.delete(data.peerId);
-        peerJoinedAtRef.current.delete(data.peerId);
-        lastRelayAudioAtRef.current.delete(data.peerId);
-        setRemotePeers((prev) => {
-          const copy = { ...prev };
-          delete copy[data.peerId!];
-          return copy;
-        });
-      } else if (data.type === "signal" && data.fromPeerId && data.signal) {
-        const fromId = data.fromPeerId;
-        let pc = pcsRef.current.get(fromId);
-        if (!pc) {
-          pc = createPeerConnection(
-            {
-              peerId: fromId,
-              uid: fromId,
-              displayName: "Member",
-              track: "LL.B.",
-              country: "Worldwide",
-              mode: "audio",
-              muted: false,
-              videoOff: true,
-            },
-            false
+
+        await pc.setRemoteDescription(new RTCSessionDescription(description));
+        const queued = pendingIceRef.current.get(fromPeerId) ?? [];
+        for (const cand of queued) {
+          await pc.addIceCandidate(new RTCIceCandidate(cand)).catch(() => {});
+        }
+        pendingIceRef.current.delete(fromPeerId);
+
+        if (description.type === "offer") {
+          await syncLocalTracksToPc(pc);
+          const answer = await pc.createAnswer();
+          await pc.setLocalDescription(answer);
+          await sendDirectSignal(
+            fromPeerId,
+            fromUid || knownPeer.uid,
+            { sdp: pc.localDescription }
           );
         }
-
-        if (data.signal.sdp) {
-          const description = data.signal.sdp;
-          const polite = peerIdRef.current < fromId;
-          const offerCollision =
-            description.type === "offer" &&
-            (Boolean(makingOfferRef.current.get(fromId)) ||
-              pc.signalingState !== "stable");
-
-          if (offerCollision && !polite) {
-            return;
-          }
-
-          if (offerCollision && pc.signalingState !== "stable") {
-            await pc.setLocalDescription({ type: "rollback" });
-          }
-
-          await pc.setRemoteDescription(new RTCSessionDescription(description));
-          const queued = pendingIceRef.current.get(fromId) ?? [];
-          for (const cand of queued) {
-            await pc.addIceCandidate(new RTCIceCandidate(cand)).catch(() => {});
-          }
-          pendingIceRef.current.delete(fromId);
-
-          if (description.type === "offer") {
-            await bindCalleeLocalTracks(pc);
-            const answer = await pc.createAnswer();
-            await pc.setLocalDescription(answer);
-            await sendSignalPayload({
-              type: "signal",
-              roomId,
-              targetPeerId: fromId,
-              signal: { sdp: pc.localDescription },
-            });
-          }
-        } else if (data.signal.candidate) {
-          if (pc.remoteDescription) {
-            await pc
-              .addIceCandidate(new RTCIceCandidate(data.signal.candidate))
-              .catch(() => {});
-          } else {
-            const arr = pendingIceRef.current.get(fromId) ?? [];
-            arr.push(data.signal.candidate);
-            pendingIceRef.current.set(fromId, arr);
-          }
+      } else if (signal.candidate) {
+        if (pc.remoteDescription) {
+          await pc
+            .addIceCandidate(new RTCIceCandidate(signal.candidate))
+            .catch(() => {});
+        } else {
+          const arr = pendingIceRef.current.get(fromPeerId) ?? [];
+          arr.push(signal.candidate);
+          pendingIceRef.current.set(fromPeerId, arr);
         }
       }
     },
-    [
-      bindCalleeLocalTracks,
-      cleanupCall,
-      createPeerConnection,
-      playRelayedAudioChunk,
-      roomId,
-      sendSignalPayload,
-    ]
+    [createPeerConnection, sendDirectSignal, syncLocalTracksToPc]
   );
 
+  const enqueuePeerSignal = useCallback(
+    (fromPeerId: string, task: () => Promise<void>) => {
+      const prev = signalQueuesRef.current.get(fromPeerId) ?? Promise.resolve();
+      const next = prev
+        .catch(() => {})
+        .then(task)
+        .catch(() => {});
+      signalQueuesRef.current.set(fromPeerId, next);
+    },
+    []
+  );
+
+  // Latest ref-wrappers so the main call lifecycle effect ONLY depends on [roomId, profile.uid, joinNonce]
+  const helpersRef = useRef({
+    cleanupCall,
+    ensurePlaybackContextReady,
+    startRelayCaptureForStream,
+    playRelayedAudioChunk,
+    createPeerConnection,
+    destroyPeerConnection,
+    handleWebRtcSignal,
+    enqueuePeerSignal,
+  });
+  helpersRef.current = {
+    cleanupCall,
+    ensurePlaybackContextReady,
+    startRelayCaptureForStream,
+    playRelayedAudioChunk,
+    createPeerConnection,
+    destroyPeerConnection,
+    handleWebRtcSignal,
+    enqueuePeerSignal,
+  };
+
+  const joinedRemotePeers = Object.values(remotePeers).filter(
+    (entry) =>
+      entry.peer.peerId !== peerIdRef.current &&
+      (!profile.uid || entry.peer.uid !== profile.uid)
+  );
+  const hasJoinedParticipant =
+    joinedRemotePeers.length > 0 && !isConnecting && !duplicateAccountError;
+
+  // Call timer ONLY starts moving once another participant has joined the call
+  useEffect(() => {
+    if (!hasJoinedParticipant) {
+      setCallActiveTimeMs(null);
+      setCallSeconds(0);
+      return;
+    }
+    const startMs = callActiveTimeMs ?? Date.now();
+    if (!callActiveTimeMs) {
+      setCallActiveTimeMs(startMs);
+    }
+    const timer = setInterval(() => {
+      setCallSeconds(Math.max(0, Math.floor((Date.now() - startMs) / 1000)));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [hasJoinedParticipant, callActiveTimeMs]);
+
+  // Primary Firestore Cross-Device Call & WebRTC Session Lifecycle
   useEffect(() => {
     mountedRef.current = true;
     terminatedRef.current = false;
     let active = true;
+    let unsubPeers: (() => void) | null = null;
+    let unsubSignals: (() => void) | null = null;
 
-    // Preserve user click gesture synchronously for both playback & capture AudioContexts
-    ensurePlaybackContextReady();
+    const myPeerId = sanitizeCallId(
+      `peer-${profile.uid.slice(0, 8)}-${Date.now().toString(36)}-${Math.random()
+        .toString(36)
+        .slice(2, 6)}`
+    );
+    peerIdRef.current = myPeerId;
+    myJoinedAtMsRef.current = Date.now();
+
+    helpersRef.current.ensurePlaybackContextReady();
     try {
       if (
         !relayAudioCtxRef.current ||
@@ -1406,108 +1496,96 @@ export function DiscussionCallPanel({
         return {
           stream: null,
           notice: denied
-            ? "Microphone permission was blocked — joined in listen-only mode. Click 'Enable Mic' after allowing access."
-            : "No microphone detected — joined in listen-only mode so you can still hear others.",
+            ? "Microphone permission was blocked — joined in listen-only mode. Allow microphone access and tap Enable Mic."
+            : "No microphone detected — joined in listen-only mode so you can hear others.",
           hasVideo: false,
           hasAudio: false,
         };
       }
     }
 
-    async function startHttpSignalingFallback(
-      joinBody: Record<string, unknown>
-    ) {
-      if (!active || !mountedRef.current || terminatedRef.current) return;
-      transportModeRef.current = "http";
-      if (wsPingTimerRef.current) {
-        clearInterval(wsPingTimerRef.current);
-        wsPingTimerRef.current = null;
-      }
-      if (wsRef.current) {
-        try {
-          wsRef.current.close();
-        } catch {
-          // ignore
-        }
-        wsRef.current = null;
-      }
-
+    function connectOptionalWsRelay(joinMeta: {
+      mode: "audio" | "video";
+      muted: boolean;
+      videoOff: boolean;
+    }) {
       try {
-        const res = await fetch("/api/calls/join", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(joinBody),
-        });
-        if (res.status === 409) {
-          const conflict = (await res.json()) as { error?: string };
-          await handleSignalingMessage({
-            type: "duplicate-account",
-            error: conflict.error,
-          });
-          return;
-        }
-        if (!res.ok) throw new Error(`Call room join failed (${res.status})`);
-        const joinedData = (await res.json()) as {
-          type?: string;
-          existingPeers?: CallPeerInfo[];
-        };
-        if (!active || !mountedRef.current || terminatedRef.current) return;
-        setIsConnecting(false);
-        await handleSignalingMessage({
-          type: "joined",
-          existingPeers: joinedData.existingPeers ?? [],
-        });
+        const currentProfile = profileRef.current;
+        const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
+        const ws = new WebSocket(`${protocol}//${window.location.host}/ws/calls`);
+        wsRef.current = ws;
 
-        if (pollTimerRef.current) clearInterval(pollTimerRef.current);
-        pollTimerRef.current = setInterval(() => {
+        ws.onopen = () => {
+          if (!active || !mountedRef.current || terminatedRef.current) {
+            ws.close();
+            return;
+          }
+          ws.send(
+            JSON.stringify({
+              type: "join",
+              roomId,
+              peerId: myPeerId,
+              uid: currentProfile.uid,
+              displayName: currentProfile.displayName,
+              track: currentProfile.lawLevel,
+              country: currentProfile.country || "Worldwide",
+              mode: joinMeta.mode,
+              muted: joinMeta.muted,
+              videoOff: joinMeta.videoOff,
+              forceTakeover: true,
+            })
+          );
+          if (wsPingTimerRef.current) clearInterval(wsPingTimerRef.current);
+          wsPingTimerRef.current = setInterval(() => {
+            if (ws.readyState === WebSocket.OPEN) {
+              ws.send(JSON.stringify({ type: "ping" }));
+            }
+          }, 15_000);
+        };
+
+        ws.onmessage = (event) => {
           if (!active || !mountedRef.current || terminatedRef.current) return;
-          void fetch(
-            `/api/calls/poll?roomId=${encodeURIComponent(roomId)}&peerId=${encodeURIComponent(peerIdRef.current)}&since=${pollSeqRef.current}`
-          )
-            .then((r) => (r.ok ? r.json() : null))
-            .then(
-              async (pollData: {
-                events?: Array<Record<string, unknown>>;
-                peers?: CallPeerInfo[];
-                seq?: number;
-              } | null) => {
-                if (
-                  !pollData ||
-                  !active ||
-                  !mountedRef.current ||
-                  terminatedRef.current
-                ) {
-                  return;
-                }
-                if (typeof pollData.seq === "number") {
-                  pollSeqRef.current = Math.max(
-                    pollSeqRef.current,
-                    pollData.seq
-                  );
-                }
-                if (Array.isArray(pollData.events)) {
-                  for (const ev of pollData.events) {
-                    await handleSignalingMessage(ev as never);
-                  }
-                }
-                if (Array.isArray(pollData.peers)) {
-                  await handleSignalingMessage({
-                    type: "room-state",
-                    peers: pollData.peers,
-                  });
-                }
-              }
-            )
-            .catch(() => {});
-        }, 700);
-      } catch (err) {
-        if (!active || !mountedRef.current || terminatedRef.current) return;
-        setIsConnecting(false);
-        setCallError(
-          err instanceof Error
-            ? err.message
-            : "Could not connect to the call signaling server."
-        );
+          try {
+            const data = JSON.parse(event.data as string) as {
+              type?: string;
+              fromPeerId?: string;
+              data?: string;
+            };
+            if (data.type === "relay-audio" && data.fromPeerId && data.data) {
+              helpersRef.current.playRelayedAudioChunk(
+                data.fromPeerId,
+                data.data
+              );
+            } else if (
+              data.type === "relay-video" &&
+              data.fromPeerId &&
+              data.data
+            ) {
+              const fromId = data.fromPeerId;
+              const frameUrl = data.data;
+              setRemotePeers((prev) => {
+                const entry = prev[fromId];
+                if (!entry) return prev;
+                return {
+                  ...prev,
+                  [fromId]: { ...entry, relayVideoUrl: frameUrl },
+                };
+              });
+            }
+          } catch {
+            // ignore WS frame parse error
+          }
+        };
+
+        ws.onclose = () => {
+          if (wsRef.current === ws) wsRef.current = null;
+          if (wsPingTimerRef.current) {
+            clearInterval(wsPingTimerRef.current);
+            wsPingTimerRef.current = null;
+          }
+        };
+      } catch {
+        // Optional relay unavailable; Firestore + P2P WebRTC handles call cleanly
       }
     }
 
@@ -1530,7 +1608,7 @@ export function DiscussionCallPanel({
         setMicMuted(false);
         setVideoOff(!media.hasVideo);
         setCallMode(media.hasVideo ? "video" : "audio");
-        startRelayCaptureForStream(media.stream);
+        helpersRef.current.startRelayCaptureForStream(media.stream);
       } else {
         localStreamRef.current = null;
         setLocalStream(null);
@@ -1543,127 +1621,196 @@ export function DiscussionCallPanel({
         setCallNotice(media.notice);
       }
 
-      const joinBody = {
-        type: "join",
-        roomId,
-        peerId: peerIdRef.current,
-        uid: profile.uid,
-        displayName: profile.displayName,
-        track: profile.lawLevel,
-        country: profile.country || "Worldwide",
-        mode: media.hasVideo ? "video" : "audio",
-        muted: !media.hasAudio,
-        videoOff: !media.hasVideo,
-        forceTakeover: forceTakeoverNext,
-      };
-      if (forceTakeoverNext) {
-        setForceTakeoverNext(false);
+      const currentProfile = profileRef.current;
+      const modeNow: "audio" | "video" = media.hasVideo ? "video" : "audio";
+      const mutedNow = !media.hasAudio;
+      const videoOffNow = !media.hasVideo;
+
+      try {
+        await joinFirestoreCallRoom({
+          roomId,
+          peerId: myPeerId,
+          uid: currentProfile.uid,
+          displayName: currentProfile.displayName,
+          track: currentProfile.lawLevel,
+          country: currentProfile.country || "Worldwide",
+          avatarUrl: currentProfile.avatarUrl,
+          mode: modeNow,
+          muted: mutedNow,
+          videoOff: videoOffNow,
+        });
+      } catch (err) {
+        if (!active || !mountedRef.current || terminatedRef.current) return;
+        setIsConnecting(false);
+        setCallError(
+          err instanceof Error
+            ? err.message
+            : "Could not join the live call room."
+        );
+        return;
       }
 
-      const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
-      let opened = false;
-      let fellBack = false;
+      if (!active || !mountedRef.current || terminatedRef.current) return;
+      setIsConnecting(false);
 
-      const ws = new WebSocket(`${protocol}//${window.location.host}/ws/calls`);
-      wsRef.current = ws;
-      transportModeRef.current = "ws";
-
-      const connectTimeout = setTimeout(() => {
-        if (
-          !opened &&
-          active &&
-          mountedRef.current &&
-          !fellBack &&
-          !terminatedRef.current
-        ) {
-          fellBack = true;
-          void startHttpSignalingFallback(joinBody);
-        }
-      }, 3500);
-
-      ws.onopen = () => {
-        if (
-          !active ||
-          !mountedRef.current ||
-          fellBack ||
-          terminatedRef.current
-        ) {
-          ws.close();
-          return;
-        }
-        opened = true;
-        clearTimeout(connectTimeout);
-        setIsConnecting(false);
-        ws.send(JSON.stringify(joinBody));
-        wsPingTimerRef.current = setInterval(() => {
-          if (ws.readyState === WebSocket.OPEN) {
-            ws.send(JSON.stringify({ type: "ping" }));
-          }
-        }, 15000);
-      };
-
-      ws.onmessage = (event) => {
+      // Periodic presence heartbeat in Firestore
+      firestoreHeartbeatTimerRef.current = setInterval(() => {
         if (!active || !mountedRef.current || terminatedRef.current) return;
-        try {
-          const data = JSON.parse(event.data as string);
-          void handleSignalingMessage(data);
-        } catch {
-          // ignore malformed signaling packet
-        }
-      };
+        void updateFirestoreCallPeer({ roomId, peerId: myPeerId });
+      }, 12_000);
 
-      ws.onerror = () => {
-        clearTimeout(connectTimeout);
-        if (
-          !opened &&
-          active &&
-          mountedRef.current &&
-          !fellBack &&
-          !terminatedRef.current
-        ) {
-          fellBack = true;
-          void startHttpSignalingFallback(joinBody);
-        }
-      };
+      // Listen for live room peers (triggers deterministic P2P setup & cleans departed peers)
+      unsubPeers = subscribeCallRoomPeers(
+        roomId,
+        (peers: FirestoreCallPeer[]) => {
+          if (!active || !mountedRef.current || terminatedRef.current) return;
 
-      ws.onclose = () => {
-        clearTimeout(connectTimeout);
-        if (wsPingTimerRef.current) {
-          clearInterval(wsPingTimerRef.current);
-          wsPingTimerRef.current = null;
+          // If this exact account joined later from another tab/device, gracefully hand off
+          const newerSelf = peers.find(
+            (p) =>
+              p.uid === currentProfile.uid &&
+              p.peerId !== myPeerId &&
+              p.joinedAtMs > myJoinedAtMsRef.current + 2500
+          );
+          if (newerSelf) {
+            helpersRef.current.cleanupCall();
+            setCallError(
+              "Your call session moved to another device signed in to this account."
+            );
+            return;
+          }
+
+          const remoteList = peers.filter(
+            (p) => p.peerId !== myPeerId && p.uid !== currentProfile.uid
+          );
+          const activeIds = new Set(remoteList.map((p) => p.peerId));
+
+          // Close PCs for peers who left the room
+          for (const existingPeerId of Array.from(pcsRef.current.keys())) {
+            if (!activeIds.has(existingPeerId)) {
+              helpersRef.current.destroyPeerConnection(existingPeerId);
+            }
+          }
+
+          // Update peer metadata state
+          setRemotePeers((prev) => {
+            const next: Record<string, RemoteMediaEntry> = {};
+            const now = Date.now();
+            for (const p of remoteList) {
+              const peerInfo: CallPeerInfo = {
+                peerId: p.peerId,
+                uid: p.uid,
+                displayName: p.displayName,
+                track: p.track,
+                country: p.country,
+                mode: p.mode,
+                muted: p.muted,
+                videoOff: p.videoOff,
+                p2pPeers: p.p2pPeers ?? [],
+              };
+              const lastRelay = lastRelayAudioAtRef.current.get(p.peerId) ?? 0;
+              next[p.peerId] = {
+                peer: peerInfo,
+                stream: prev[p.peerId]?.stream ?? null,
+                relayVideoUrl: p.videoOff
+                  ? null
+                  : (prev[p.peerId]?.relayVideoUrl ?? null),
+                iceState:
+                  prev[p.peerId]?.iceState ??
+                  pcsRef.current.get(p.peerId)?.iceConnectionState ??
+                  "new",
+                relayAudioReceiving: !p.muted && now - lastRelay < 2000,
+              };
+            }
+            return next;
+          });
+
+          // Establish WebRTC connection for every newly discovered peer
+          for (const p of remoteList) {
+            if (!pcsRef.current.has(p.peerId)) {
+              const isInitiator = myPeerId < p.peerId;
+              helpersRef.current.createPeerConnection(
+                {
+                  peerId: p.peerId,
+                  uid: p.uid,
+                  displayName: p.displayName,
+                  track: p.track,
+                  country: p.country,
+                  mode: p.mode,
+                  muted: p.muted,
+                  videoOff: p.videoOff,
+                  p2pPeers: p.p2pPeers ?? [],
+                },
+                isInitiator
+              );
+            }
+          }
+        },
+        (err) => {
+          if (!active || !mountedRef.current || terminatedRef.current) return;
+          setCallNotice(err.message || "Reconnecting call room presence...");
         }
-        if (
-          active &&
-          mountedRef.current &&
-          !fellBack &&
-          !terminatedRef.current &&
-          wsRef.current === ws
-        ) {
-          fellBack = true;
-          void startHttpSignalingFallback(joinBody);
+      );
+
+      // Listen for incoming directed WebRTC SDP offers, answers, and ICE candidates
+      unsubSignals = subscribeIncomingCallSignals(
+        roomId,
+        currentProfile.uid,
+        myPeerId,
+        (signals) => {
+          if (!active || !mountedRef.current || terminatedRef.current) return;
+          for (const sig of signals) {
+            if (processedSignalIdsRef.current.has(sig.id)) continue;
+            processedSignalIdsRef.current.add(sig.id);
+            void deleteFirestoreCallSignal(roomId, sig.id);
+
+            if (sig.kind === "bye") {
+              helpersRef.current.destroyPeerConnection(sig.fromPeerId);
+              continue;
+            }
+            try {
+              const parsed = JSON.parse(sig.payload) as {
+                sdp?: RTCSessionDescriptionInit;
+                candidate?: RTCIceCandidateInit;
+              };
+              helpersRef.current.enqueuePeerSignal(sig.fromPeerId, () =>
+                helpersRef.current.handleWebRtcSignal(
+                  sig.fromPeerId,
+                  sig.fromUid,
+                  parsed
+                )
+              );
+            } catch {
+              // ignore malformed signaling JSON
+            }
+          }
         }
-      };
+      );
+
+      // Optional WS media relay for same-pod strict symmetric NATs
+      connectOptionalWsRelay({
+        mode: modeNow,
+        muted: mutedNow,
+        videoOff: videoOffNow,
+      });
     }
+
+    const handlePageExit = () => {
+      void leaveFirestoreCallRoom(roomId, myPeerId);
+    };
+    window.addEventListener("pagehide", handlePageExit);
 
     void startCall();
 
     return () => {
       active = false;
       mountedRef.current = false;
-      cleanupCall();
+      window.removeEventListener("pagehide", handlePageExit);
+      if (unsubPeers) unsubPeers();
+      if (unsubSignals) unsubSignals();
+      helpersRef.current.cleanupCall();
     };
-  }, [
-    cleanupCall,
-    ensurePlaybackContextReady,
-    handleSignalingMessage,
-    joinNonce,
-    profile.country,
-    profile.displayName,
-    profile.lawLevel,
-    profile.uid,
-    roomId,
-    startRelayCaptureForStream,
-  ]);
+  }, [roomId, profile.uid, joinNonce]);
 
   const enableMicInCall = async () => {
     ensurePlaybackContextReady();
@@ -1688,38 +1835,23 @@ export function DiscussionCallPanel({
       setMicMuted(false);
       setCallNotice(null);
 
-      for (const [peerId, pc] of pcsRef.current.entries()) {
-        const audioTransceiver = pc
-          .getTransceivers()
-          .find((tr) => tr.receiver.track.kind === "audio");
-        if (audioTransceiver) {
-          audioTransceiver.direction = "sendrecv";
-          await audioTransceiver.sender.replaceTrack(micTrack);
-        } else if (localStreamRef.current) {
-          pc.addTrack(micTrack, localStreamRef.current);
-        }
+      for (const [targetPeerId, pc] of pcsRef.current.entries()) {
+        await syncLocalTracksToPc(pc);
         if (pc.signalingState === "stable") {
           const offer = await pc.createOffer();
           await pc.setLocalDescription(offer);
-          await sendSignalPayload({
-            type: "signal",
-            roomId,
-            targetPeerId: peerId,
-            signal: { sdp: pc.localDescription },
-          });
+          await sendDirectSignal(
+            targetPeerId,
+            peerUidsRef.current.get(targetPeerId) || "",
+            { sdp: pc.localDescription }
+          );
         }
       }
 
-      await sendSignalPayload({
-        type: "media-state",
-        muted: false,
-        videoOff,
-        mode: callMode,
-        p2pPeers: getConnectedPeerIds(),
-      });
+      await broadcastMediaState({ muted: false });
     } catch {
       setCallNotice(
-        "Microphone is still blocked by browser permissions. Click the lock/camera icon in the browser address bar to allow Microphone."
+        "Microphone is still blocked by browser permissions. Click the lock/camera icon in your browser address bar to allow Microphone."
       );
     }
   };
@@ -1737,13 +1869,7 @@ export function DiscussionCallPanel({
       t.enabled = !nextMuted;
     });
     setMicMuted(nextMuted);
-    void sendSignalPayload({
-      type: "media-state",
-      muted: nextMuted,
-      videoOff,
-      mode: callMode,
-      p2pPeers: getConnectedPeerIds(),
-    });
+    void broadcastMediaState({ muted: nextMuted });
   };
 
   const toggleSpeaker = () => {
@@ -1759,7 +1885,7 @@ export function DiscussionCallPanel({
 
   const replaceVideoTrackAcrossPeers = useCallback(
     async (nextTrack: MediaStreamTrack | null) => {
-      for (const [peerId, pc] of pcsRef.current.entries()) {
+      for (const [targetPeerId, pc] of pcsRef.current.entries()) {
         const videoTransceiver = pc
           .getTransceivers()
           .find(
@@ -1770,27 +1896,26 @@ export function DiscussionCallPanel({
         if (nextTrack) {
           if (videoTransceiver) {
             videoTransceiver.direction = "sendrecv";
-            await videoTransceiver.sender.replaceTrack(nextTrack);
+            await videoTransceiver.sender.replaceTrack(nextTrack).catch(() => {});
           } else if (localStreamRef.current) {
             pc.addTrack(nextTrack, localStreamRef.current);
           }
         } else if (videoTransceiver) {
-          await videoTransceiver.sender.replaceTrack(null);
+          await videoTransceiver.sender.replaceTrack(null).catch(() => {});
           videoTransceiver.direction = "recvonly";
         }
         if (pc.signalingState === "stable") {
           const offer = await pc.createOffer();
           await pc.setLocalDescription(offer);
-          await sendSignalPayload({
-            type: "signal",
-            roomId,
-            targetPeerId: peerId,
-            signal: { sdp: pc.localDescription },
-          });
+          await sendDirectSignal(
+            targetPeerId,
+            peerUidsRef.current.get(targetPeerId) || "",
+            { sdp: pc.localDescription }
+          );
         }
       }
     },
-    [roomId, sendSignalPayload]
+    [sendDirectSignal]
   );
 
   const toggleCamera = async () => {
@@ -1823,16 +1948,9 @@ export function DiscussionCallPanel({
         setCallNotice(null);
 
         await replaceVideoTrackAcrossPeers(camTrack);
-
-        await sendSignalPayload({
-          type: "media-state",
-          muted: micMuted,
-          videoOff: false,
-          mode: "video",
-          p2pPeers: getConnectedPeerIds(),
-        });
+        await broadcastMediaState({ videoOff: false, mode: "video" });
       } catch {
-        setCallError(
+        setCallNotice(
           "Could not turn on camera — please allow camera access in browser."
         );
       }
@@ -1846,20 +1964,13 @@ export function DiscussionCallPanel({
     setVideoOff(nextOff);
     const nextMode = nextOff ? "audio" : "video";
     setCallMode(nextMode);
-    void sendSignalPayload({
-      type: "media-state",
-      muted: micMuted,
-      videoOff: nextOff,
-      mode: nextMode,
-      p2pPeers: getConnectedPeerIds(),
-    });
+    void broadcastMediaState({ videoOff: nextOff, mode: nextMode });
   };
-
-
 
   const unlockRemoteAudio = () => {
     setAudioAutoplayBlocked(false);
     document.querySelectorAll("audio").forEach((el) => {
+      el.muted = false;
       void el.play().catch(() => {});
     });
     ensurePlaybackContextReady();
@@ -1868,7 +1979,6 @@ export function DiscussionCallPanel({
   const handleMoveCallHere = () => {
     ensurePlaybackContextReady();
     setDuplicateAccountError(null);
-    setForceTakeoverNext(true);
     setJoinNonce((n) => n + 1);
   };
 
@@ -1881,11 +1991,23 @@ export function DiscussionCallPanel({
     if (typeof document !== "undefined" && document.pictureInPictureElement) {
       void document.exitPictureInPicture().catch(() => {});
     }
+    // Notify active peers politely before disconnecting
+    for (const [targetPeerId, targetUid] of peerUidsRef.current.entries()) {
+      void sendFirestoreCallSignal({
+        roomId,
+        fromPeerId: peerIdRef.current,
+        fromUid: profileRef.current.uid,
+        toPeerId: targetPeerId,
+        toUid: targetUid,
+        kind: "bye",
+        payload: { bye: true },
+      });
+    }
     cleanupCall();
     onCloseRef.current();
   };
 
-  // Universal Browser/OS Picture-in-Picture controller (works for Video, Screen Share, and Voice-Only calls)
+  // Universal Browser/OS Picture-in-Picture controller
   const osPipVideoRef = useRef<HTMLVideoElement | null>(null);
   const osPipCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const osPipTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -1931,13 +2053,15 @@ export function DiscussionCallPanel({
   callSecondsRef.current = callSeconds;
   const remotePeersRefObj = useRef(remotePeers);
   remotePeersRefObj.current = remotePeers;
-  micMutedRef.current = micMuted;
 
   const toggleOsPictureInPicture = async () => {
     if (typeof document === "undefined") return;
     const v = osPipVideoRef.current;
-    if (!v || !document.pictureInPictureEnabled || typeof v.requestPictureInPicture !== "function") {
-      // Fall back cleanly to in-app floating PiP if browser blocks native Picture-in-Picture
+    if (
+      !v ||
+      !document.pictureInPictureEnabled ||
+      typeof v.requestPictureInPicture !== "function"
+    ) {
       onToggleMinimize?.();
       return;
     }
@@ -1949,24 +2073,29 @@ export function DiscussionCallPanel({
         return;
       }
 
-      // Prefer a live remote video stream or local camera video stream if available;
-      // otherwise render a crisp monochrome live HUD via Canvas so voice calls also get native OS PiP.
       const remoteWithVideo = Object.values(remotePeersRefObj.current).find(
         (r) =>
           r.stream &&
           !r.peer.videoOff &&
-          r.stream.getVideoTracks().some((t) => t.readyState === "live" && t.enabled)
+          r.stream
+            .getVideoTracks()
+            .some((t) => t.readyState === "live" && t.enabled)
       );
       const localHasLiveVideo =
         localStream &&
         !videoOff &&
-        localStream.getVideoTracks().some((t) => t.readyState === "live" && t.enabled);
+        localStream
+          .getVideoTracks()
+          .some((t) => t.readyState === "live" && t.enabled);
 
-      const activeVideoTrack = remoteWithVideo?.stream
-        ?.getVideoTracks()
-        .find((t) => t.readyState === "live" && t.enabled) ||
+      const activeVideoTrack =
+        remoteWithVideo?.stream
+          ?.getVideoTracks()
+          .find((t) => t.readyState === "live" && t.enabled) ||
         (localHasLiveVideo
-          ? localStream?.getVideoTracks().find((t) => t.readyState === "live" && t.enabled)
+          ? localStream
+              ?.getVideoTracks()
+              .find((t) => t.readyState === "live" && t.enabled)
           : undefined);
 
       if (activeVideoTrack) {
@@ -1988,7 +2117,9 @@ export function DiscussionCallPanel({
           const totalSec = callSecondsRef.current;
           const mm = String(Math.floor(totalSec / 60)).padStart(2, "0");
           const ss = String(totalSec % 60).padStart(2, "0");
-          const activeEntries = Object.values(remotePeersRefObj.current).filter(
+          const activeEntries = Object.values(
+            remotePeersRefObj.current
+          ).filter(
             (entry) =>
               entry.peer.peerId !== peerIdRef.current &&
               (!profile.uid || entry.peer.uid !== profile.uid)
@@ -2010,11 +2141,12 @@ export function DiscussionCallPanel({
           ctx.font = "700 22px system-ui, -apple-system, sans-serif";
           ctx.textAlign = "center";
           ctx.textBaseline = "middle";
-          const initials = (roomTitle || "TJR")
-            .split(/\s+/)
-            .slice(0, 2)
-            .map((w) => w[0]?.toUpperCase() ?? "")
-            .join("") || "TJR";
+          const initials =
+            (roomTitle || "TJR")
+              .split(/\s+/)
+              .slice(0, 2)
+              .map((w) => w[0]?.toUpperCase() ?? "")
+              .join("") || "TJR";
           ctx.fillText(initials, canvas.width / 2, 93);
 
           ctx.fillStyle = "#ffffff";
@@ -2027,7 +2159,9 @@ export function DiscussionCallPanel({
           ctx.font = "500 14px ui-monospace, SFMono-Regular, monospace";
           const micTxt = micMutedRef.current ? "MUTED" : "MIC ON";
           const statusHud =
-            activeEntries.length > 0 ? `${mm}:${ss} · ${count} IN ROOM` : "CALLING";
+            activeEntries.length > 0
+              ? `${mm}:${ss} · ${count} IN ROOM`
+              : "CALLING";
           ctx.fillText(
             `LIVE CALL · ${statusHud} · ${micTxt}`,
             canvas.width / 2,
@@ -2059,7 +2193,8 @@ export function DiscussionCallPanel({
     : isConnecting
       ? "Connecting..."
       : "Calling...";
-  const participantCount = remoteList.length + (duplicateAccountError ? 0 : 1);
+  const participantCount =
+    remoteList.length + (duplicateAccountError ? 0 : 1);
   const hasAnyVideoActive =
     !videoOff ||
     callMode === "video" ||
@@ -2075,23 +2210,25 @@ export function DiscussionCallPanel({
           autoPlay
           className="sr-only pointer-events-none w-1 h-1"
         />
-        {/* Keep remote P2P/relay audio active while call is minimized */}
         <div className="sr-only pointer-events-none" aria-hidden="true">
-          {remoteList.map(({ peer, stream, relayVideoUrl, iceState, relayAudioReceiving }) => (
-            <VideoTile
-              key={`min-audio-${peer.peerId}`}
-              hiddenAudioOnly
-              stream={stream}
-              relayVideoUrl={relayVideoUrl}
-              relayAudioReceiving={relayAudioReceiving}
-              label={peer.displayName}
-              sublabel={peer.track}
-              isMicMuted={peer.muted}
-              isVideoOff={peer.videoOff}
-              iceState={iceState}
-              onAudioAutoplayBlocked={() => setAudioAutoplayBlocked(true)}
-            />
-          ))}
+          {remoteList.map(
+            ({ peer, stream, relayVideoUrl, iceState, relayAudioReceiving }) => (
+              <VideoTile
+                key={`min-audio-${peer.peerId}`}
+                hiddenAudioOnly
+                speakerMuted={!speakerActive}
+                stream={stream}
+                relayVideoUrl={relayVideoUrl}
+                relayAudioReceiving={relayAudioReceiving}
+                label={peer.displayName}
+                sublabel={peer.track}
+                isMicMuted={peer.muted}
+                isVideoOff={peer.videoOff}
+                iceState={iceState}
+                onAudioAutoplayBlocked={() => setAudioAutoplayBlocked(true)}
+              />
+            )
+          )}
         </div>
 
         <div
@@ -2106,7 +2243,9 @@ export function DiscussionCallPanel({
             )}
           </div>
           <div className="min-w-0">
-            <p className="text-xs font-semibold text-white truncate">{roomTitle}</p>
+            <p className="text-xs font-semibold text-white truncate">
+              {roomTitle}
+            </p>
             <p
               className={`text-[10px] font-mono flex items-center gap-1 ${
                 hasJoinedParticipant ? "text-emerald-400" : "text-neutral-300"
@@ -2137,7 +2276,11 @@ export function DiscussionCallPanel({
                 : "bg-neutral-800 border-neutral-700 text-white hover:border-white"
             }`}
           >
-            {micMuted ? <MicOff className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5" />}
+            {micMuted ? (
+              <MicOff className="w-3.5 h-3.5" />
+            ) : (
+              <Mic className="w-3.5 h-3.5" />
+            )}
           </button>
           <button
             type="button"
@@ -2170,7 +2313,6 @@ export function DiscussionCallPanel({
 
   return (
     <div className="fixed inset-0 z-[100] w-full h-[100dvh] bg-neutral-950 text-white flex flex-col justify-between overflow-hidden select-none">
-      {/* Hidden backing video for universal OS/Browser Picture-in-Picture */}
       <video
         ref={osPipVideoRef}
         muted
@@ -2179,7 +2321,6 @@ export function DiscussionCallPanel({
         className="sr-only pointer-events-none w-1 h-1"
       />
 
-      {/* TOP HEADER: Matching WhatsApp Call Screen */}
       <header className="relative z-30 pt-safe px-4 py-3 flex items-center justify-between gap-3 bg-gradient-to-b from-black/85 via-black/40 to-transparent">
         {onToggleMinimize ? (
           <button
@@ -2228,7 +2369,6 @@ export function DiscussionCallPanel({
         </button>
       </header>
 
-      {/* NOTICES & ALERTS (Encrypted Banner, Blocked Audio Banner, Duplicate Account Banner) */}
       <div className="relative z-30 px-4 space-y-2 max-w-xl mx-auto w-full">
         {duplicateAccountError && (
           <div
@@ -2238,22 +2378,26 @@ export function DiscussionCallPanel({
             <div className="flex items-start gap-2">
               <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
               <div className="space-y-1">
-                <p className="font-semibold">Account Already In Call Elsewhere</p>
-                <p className="text-neutral-300 leading-relaxed">{duplicateAccountError}</p>
+                <p className="font-semibold">
+                  Account Already In Call Elsewhere
+                </p>
+                <p className="text-neutral-300 leading-relaxed">
+                  {duplicateAccountError}
+                </p>
               </div>
             </div>
             <div className="flex items-center gap-2">
               <button
                 type="button"
                 onClick={handleMoveCallHere}
-                className="px-3 py-1 rounded-full bg-white text-black text-xs font-semibold hover:bg-neutral-200"
+                className="px-3 py-1 rounded-full bg-white text-black text-xs font-semibold hover:bg-neutral-200 cursor-pointer"
               >
                 Move Call Here
               </button>
               <button
                 type="button"
                 onClick={handleHangUp}
-                className="px-3 py-1 rounded-full border border-neutral-600 text-neutral-200 text-xs font-medium hover:border-white"
+                className="px-3 py-1 rounded-full border border-neutral-600 text-neutral-200 text-xs font-medium hover:border-white cursor-pointer"
               >
                 Close
               </button>
@@ -2270,10 +2414,35 @@ export function DiscussionCallPanel({
             <button
               type="button"
               onClick={unlockRemoteAudio}
-              className="px-3 py-1 rounded-full bg-white text-black text-xs font-semibold hover:bg-neutral-200"
+              className="px-3 py-1 rounded-full bg-white text-black text-xs font-semibold hover:bg-neutral-200 cursor-pointer"
             >
               Unmute Audio
             </button>
+          </div>
+        )}
+
+        {callNotice && !duplicateAccountError && !callError && (
+          <div className="p-2.5 rounded-2xl bg-neutral-900/85 border border-neutral-700 backdrop-blur-md text-xs text-neutral-200 flex flex-wrap items-center justify-between gap-2 shadow-xl">
+            <span>{callNotice}</span>
+            <div className="flex items-center gap-1.5">
+              {listenOnly && (
+                <button
+                  type="button"
+                  onClick={() => void enableMicInCall()}
+                  className="px-2.5 py-1 rounded-full bg-white text-black text-[11px] font-semibold hover:bg-neutral-200 cursor-pointer"
+                >
+                  Enable Mic
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setCallNotice(null)}
+                aria-label="Dismiss call notice"
+                className="p-1 text-neutral-400 hover:text-white cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
           </div>
         )}
 
@@ -2289,7 +2458,7 @@ export function DiscussionCallPanel({
             <button
               type="button"
               onClick={handleHangUp}
-              className="px-3 py-1 rounded-full border border-neutral-600 text-xs hover:border-white"
+              className="px-3 py-1 rounded-full border border-neutral-600 text-xs hover:border-white cursor-pointer"
             >
               Close
             </button>
@@ -2297,7 +2466,6 @@ export function DiscussionCallPanel({
         )}
       </div>
 
-      {/* CENTER MEDIA: WhatsApp Edge-to-Edge Layout */}
       <div className="relative flex-1 min-h-0 w-full overflow-hidden flex items-center justify-center">
         {isConnecting ? (
           <div className="flex flex-col items-center justify-center gap-3 text-neutral-300">
@@ -2307,13 +2475,12 @@ export function DiscussionCallPanel({
             <p className="text-sm font-medium">{durationLabel}</p>
           </div>
         ) : hasAnyVideoActive ? (
-          /* VIDEO CALL VIEW */
           remoteList.length === 1 ? (
-            /* 1-on-1 Video: Fullscreen remote stream + Corner PiP for local stream */
             <div className="absolute inset-0 w-full h-full bg-black">
               <VideoTile
                 key={remoteList[0].peer.peerId}
                 fillContainer
+                speakerMuted={!speakerActive}
                 stream={remoteList[0].stream}
                 relayVideoUrl={remoteList[0].relayVideoUrl}
                 relayAudioReceiving={remoteList[0].relayAudioReceiving}
@@ -2324,7 +2491,6 @@ export function DiscussionCallPanel({
                 iceState={remoteList[0].iceState}
                 onAudioAutoplayBlocked={() => setAudioAutoplayBlocked(true)}
               />
-              {/* Local Floating PiP in Corner */}
               <div className="absolute top-4 right-4 w-28 sm:w-36 aspect-[3/4] rounded-2xl overflow-hidden border border-white/20 shadow-2xl bg-black z-20">
                 <VideoTile
                   fillContainer
@@ -2340,7 +2506,6 @@ export function DiscussionCallPanel({
               </div>
             </div>
           ) : remoteList.length === 0 ? (
-            /* User alone / waiting for answer: Fullscreen Local Camera like WhatsApp */
             <div className="absolute inset-0 w-full h-full bg-black">
               {!videoOff && localStream ? (
                 <VideoTile
@@ -2360,14 +2525,17 @@ export function DiscussionCallPanel({
                     {profile.displayName?.slice(0, 2).toUpperCase() || "JR"}
                   </div>
                   <div className="text-center space-y-1">
-                    <p className="text-lg font-semibold text-white">Camera is Off</p>
-                    <p className="text-xs text-neutral-400">Waiting for other participants to join...</p>
+                    <p className="text-lg font-semibold text-white">
+                      Camera is Off
+                    </p>
+                    <p className="text-xs text-neutral-400">
+                      Waiting for other participants to join...
+                    </p>
                   </div>
                 </div>
               )}
             </div>
           ) : (
-            /* Multi-party video grid */
             <div className="w-full h-full max-w-5xl mx-auto p-4 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3 items-center justify-center overflow-y-auto">
               <VideoTile
                 stream={localStream}
@@ -2378,27 +2546,34 @@ export function DiscussionCallPanel({
                 isMicMuted={micMuted}
                 isVideoOff={videoOff}
               />
-              {remoteList.map(({ peer, stream, relayVideoUrl, iceState, relayAudioReceiving }) => (
-                <VideoTile
-                  key={peer.peerId}
-                  stream={stream}
-                  relayVideoUrl={relayVideoUrl}
-                  relayAudioReceiving={relayAudioReceiving}
-                  label={peer.displayName}
-                  sublabel={`${peer.track} · ${peer.country}`}
-                  isMicMuted={peer.muted}
-                  isVideoOff={peer.videoOff}
-                  iceState={iceState}
-                  onAudioAutoplayBlocked={() => setAudioAutoplayBlocked(true)}
-                />
-              ))}
+              {remoteList.map(
+                ({
+                  peer,
+                  stream,
+                  relayVideoUrl,
+                  iceState,
+                  relayAudioReceiving,
+                }) => (
+                  <VideoTile
+                    key={peer.peerId}
+                    speakerMuted={!speakerActive}
+                    stream={stream}
+                    relayVideoUrl={relayVideoUrl}
+                    relayAudioReceiving={relayAudioReceiving}
+                    label={peer.displayName}
+                    sublabel={`${peer.track} · ${peer.country}`}
+                    isMicMuted={peer.muted}
+                    isVideoOff={peer.videoOff}
+                    iceState={iceState}
+                    onAudioAutoplayBlocked={() => setAudioAutoplayBlocked(true)}
+                  />
+                )
+              )}
             </div>
           )
         ) : (
-          /* VOICE CALL VIEW */
           <div className="absolute inset-0 w-full h-full flex flex-col items-center justify-center gap-6 bg-gradient-to-b from-neutral-900 via-neutral-950 to-black p-6">
             <div className="relative">
-              {/* Speaking pulse wave */}
               <div className="absolute -inset-3 rounded-full border-2 border-emerald-400/30 animate-ping pointer-events-none" />
               <div className="w-32 h-32 sm:w-40 sm:h-40 rounded-full border-2 border-neutral-700 bg-neutral-900 text-white font-display text-4xl sm:text-5xl font-semibold flex items-center justify-center shadow-2xl relative z-10">
                 {remoteList[0]?.peer.displayName?.slice(0, 2).toUpperCase() ||
@@ -2408,7 +2583,9 @@ export function DiscussionCallPanel({
             </div>
 
             <div className="text-center space-y-2 relative z-10 max-w-sm px-4">
-              <h2 className="text-2xl font-bold tracking-tight text-white">{roomTitle}</h2>
+              <h2 className="text-2xl font-bold tracking-tight text-white">
+                {roomTitle}
+              </h2>
               <p className="text-sm text-neutral-400">
                 {remoteList.length > 0
                   ? remoteList.map((r) => r.peer.displayName).join(", ")
@@ -2416,32 +2593,38 @@ export function DiscussionCallPanel({
               </p>
             </div>
 
-            {/* Hidden audio sinks for remote peers */}
             <div className="sr-only pointer-events-none" aria-hidden="true">
-              {remoteList.map(({ peer, stream, relayVideoUrl, iceState, relayAudioReceiving }) => (
-                <VideoTile
-                  key={`voice-tile-${peer.peerId}`}
-                  hiddenAudioOnly
-                  stream={stream}
-                  relayVideoUrl={relayVideoUrl}
-                  relayAudioReceiving={relayAudioReceiving}
-                  label={peer.displayName}
-                  sublabel={peer.track}
-                  isMicMuted={peer.muted}
-                  isVideoOff={peer.videoOff}
-                  iceState={iceState}
-                  onAudioAutoplayBlocked={() => setAudioAutoplayBlocked(true)}
-                />
-              ))}
+              {remoteList.map(
+                ({
+                  peer,
+                  stream,
+                  relayVideoUrl,
+                  iceState,
+                  relayAudioReceiving,
+                }) => (
+                  <VideoTile
+                    key={`voice-tile-${peer.peerId}`}
+                    hiddenAudioOnly
+                    speakerMuted={!speakerActive}
+                    stream={stream}
+                    relayVideoUrl={relayVideoUrl}
+                    relayAudioReceiving={relayAudioReceiving}
+                    label={peer.displayName}
+                    sublabel={peer.track}
+                    isMicMuted={peer.muted}
+                    isVideoOff={peer.videoOff}
+                    iceState={iceState}
+                    onAudioAutoplayBlocked={() => setAudioAutoplayBlocked(true)}
+                  />
+                )
+              )}
             </div>
           </div>
         )}
       </div>
 
-      {/* BOTTOM FLOATING CONTROL DOCK: Exact 5-button WhatsApp bar */}
       <footer className="relative z-30 pb-safe pb-8 px-4 flex flex-col items-center gap-2 bg-gradient-to-t from-black/90 via-black/50 to-transparent">
         <div className="inline-flex items-center justify-center rounded-full bg-neutral-900/90 backdrop-blur-2xl border border-neutral-800/90 px-5 sm:px-7 py-3 gap-4 sm:gap-6 shadow-2xl">
-          {/* 1. More Menu Toggle */}
           <button
             type="button"
             onClick={() => setMoreMenuOpen((o) => !o)}
@@ -2452,7 +2635,6 @@ export function DiscussionCallPanel({
             <MoreHorizontal className="w-5 h-5" />
           </button>
 
-          {/* 2. Speaker Toggle */}
           <button
             type="button"
             onClick={toggleSpeaker}
@@ -2471,7 +2653,6 @@ export function DiscussionCallPanel({
             )}
           </button>
 
-          {/* 3. Camera Toggle (hidden in Voice Chat mode) */}
           {!isLargeGroupVoiceChat && (
             <button
               type="button"
@@ -2492,7 +2673,6 @@ export function DiscussionCallPanel({
             </button>
           )}
 
-          {/* 4. Mic Toggle */}
           <button
             type="button"
             onClick={toggleMute}
@@ -2511,7 +2691,6 @@ export function DiscussionCallPanel({
             )}
           </button>
 
-          {/* 5. End Call Button */}
           <button
             type="button"
             onClick={handleHangUp}
@@ -2524,11 +2703,12 @@ export function DiscussionCallPanel({
         </div>
 
         {micMuted && (
-          <p className="text-[11px] font-mono text-neutral-400">Microphone Muted</p>
+          <p className="text-[11px] font-mono text-neutral-400">
+            Microphone Muted
+          </p>
         )}
       </footer>
 
-      {/* ADD PEOPLE PICKER (UserPlus button — shows other users to invite, no participant count) */}
       {participantsOpen && (
         <div
           className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
@@ -2614,7 +2794,6 @@ export function DiscussionCallPanel({
         </div>
       )}
 
-      {/* MORE CALL OPTIONS SHEET (MoreHorizontal button — active call participants & PiP) */}
       {moreMenuOpen && (
         <div
           className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
@@ -2651,10 +2830,16 @@ export function DiscussionCallPanel({
                 <div className="flex items-center gap-1.5">
                   <span
                     className={`w-6 h-6 rounded-full flex items-center justify-center ${
-                      micMuted ? "bg-neutral-800 text-neutral-400" : "bg-white text-black"
+                      micMuted
+                        ? "bg-neutral-800 text-neutral-400"
+                        : "bg-white text-black"
                     }`}
                   >
-                    {micMuted ? <MicOff className="w-3 h-3" /> : <Mic className="w-3 h-3" />}
+                    {micMuted ? (
+                      <MicOff className="w-3 h-3" />
+                    ) : (
+                      <Mic className="w-3 h-3" />
+                    )}
                   </span>
                   {!videoOff && !isLargeGroupVoiceChat && (
                     <span className="w-6 h-6 rounded-full bg-neutral-800 text-white flex items-center justify-center">
@@ -2670,7 +2855,9 @@ export function DiscussionCallPanel({
                   className="flex items-center justify-between p-2.5 rounded-xl bg-neutral-950 border border-neutral-800"
                 >
                   <div>
-                    <p className="text-xs font-semibold text-white">{peer.displayName}</p>
+                    <p className="text-xs font-semibold text-white">
+                      {peer.displayName}
+                    </p>
                     <p className="text-[10px] text-neutral-400">
                       {peer.track} · {peer.country}
                     </p>
@@ -2678,10 +2865,16 @@ export function DiscussionCallPanel({
                   <div className="flex items-center gap-1.5">
                     <span
                       className={`w-6 h-6 rounded-full flex items-center justify-center ${
-                        peer.muted ? "bg-neutral-800 text-neutral-400" : "bg-white text-black"
+                        peer.muted
+                          ? "bg-neutral-800 text-neutral-400"
+                          : "bg-white text-black"
                       }`}
                     >
-                      {peer.muted ? <MicOff className="w-3 h-3" /> : <Mic className="w-3 h-3" />}
+                      {peer.muted ? (
+                        <MicOff className="w-3 h-3" />
+                      ) : (
+                        <Mic className="w-3 h-3" />
+                      )}
                     </span>
                     {!peer.videoOff && !isLargeGroupVoiceChat && (
                       <span className="w-6 h-6 rounded-full bg-neutral-800 text-white flex items-center justify-center">
@@ -2700,7 +2893,11 @@ export function DiscussionCallPanel({
                 className="w-full py-2.5 rounded-xl bg-neutral-800 hover:bg-neutral-700 text-xs font-medium text-white flex items-center justify-center gap-2 cursor-pointer transition-colors"
               >
                 <PictureInPicture2 className="w-4 h-4" />
-                <span>Pop out Picture-in-Picture window</span>
+                <span>
+                  {osPipActive
+                    ? "Exit Picture-in-Picture window"
+                    : "Pop out Picture-in-Picture window"}
+                </span>
               </button>
             )}
           </div>

@@ -56,7 +56,6 @@ interface FrontPageProps {
   todayStudySeconds?: number;
   dailyGoalMinutes?: number;
   currentStreakDays?: number;
-  unreadNotificationsCount?: number;
   isSyncingFeed: boolean;
   feedSyncedCount: number | null;
   onSyncFeed: () => void;
@@ -77,7 +76,6 @@ interface FrontPageProps {
   onOpenSummarizer?: () => void;
   onOpenPublishEssay?: () => void;
   onUpdateDailyGoal?: (minutes: number) => void;
-  onOpenNotifications?: () => void;
   requestedShelfSubTab?: {
     subTab: "saved" | "endorsed" | "queued" | "notes";
     nonce: number;
@@ -148,7 +146,6 @@ export function FrontPage({
   todayStudySeconds = 0,
   dailyGoalMinutes = 30,
   currentStreakDays = 0,
-  unreadNotificationsCount = 0,
   isSyncingFeed,
   feedSyncedCount,
   onSyncFeed,
@@ -169,7 +166,6 @@ export function FrontPage({
   onOpenSummarizer,
   onOpenPublishEssay,
   onUpdateDailyGoal,
-  onOpenNotifications,
   requestedShelfSubTab,
   onOpenShelf,
 }: FrontPageProps) {
@@ -480,7 +476,6 @@ export function FrontPage({
           endorsedCount={endorsedIds.length}
           notesCount={notesCount}
           flashcardsCount={flashcardsCount}
-          unreadNotificationsCount={unreadNotificationsCount}
           recentThreads={recentThreads}
           onSelectTab={onSelectTab}
           onOpenDiscussionThread={(threadId) => {
@@ -493,7 +488,6 @@ export function FrontPage({
           onOpenImport={onOpenImport}
           onOpenSummarizer={onOpenSummarizer}
           onUpdateDailyGoal={(mins) => onUpdateDailyGoal?.(mins)}
-          onOpenNotifications={() => onOpenNotifications?.()}
           onOpenShelf={onOpenShelf}
         />
       )}

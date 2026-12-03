@@ -1,13 +1,8 @@
 import { useState } from "react";
 import { Crown, Menu, Plus, User, Users, X } from "lucide-react";
 import { tjrLogoUrl } from "../assets/media";
-import {
-  AppNotification,
-  NotificationPrefs,
-  StudentProfile,
-} from "../types/journal";
+import { StudentProfile } from "../types/journal";
 import { MemberAvatar } from "./MemberAvatar";
-import { NotificationCenter } from "./NotificationCenter";
 
 export type AppNavTab =
   | "issue"
@@ -30,38 +25,18 @@ interface TopBarProps {
   activeTab: AppNavTab;
   isReading: boolean;
   profile: StudentProfile | null;
-  notifications: AppNotification[];
-  unreadNotificationsCount: number;
-  notificationPrefs: NotificationPrefs;
-  notificationOpenRequest?: number;
   onSelectTab: (tab: AppNavTab) => void;
   onOpenAuth: (mode: "login" | "signup") => void;
   onOpenImport: () => void;
-  onUpdateNotificationPrefs: (patch: Partial<NotificationPrefs>) => void;
-  onMarkNotificationRead: (id: string) => void;
-  onMarkAllNotificationsRead: () => void;
-  onDeleteNotification: (id: string) => void;
-  onClearNotifications: () => void;
-  onNavigateNotification: (item: AppNotification) => void;
 }
 
 export function TopBar({
   activeTab,
   isReading,
   profile,
-  notifications,
-  unreadNotificationsCount,
-  notificationPrefs,
-  notificationOpenRequest = 0,
   onSelectTab,
   onOpenAuth,
   onOpenImport,
-  onUpdateNotificationPrefs,
-  onMarkNotificationRead,
-  onMarkAllNotificationsRead,
-  onDeleteNotification,
-  onClearNotifications,
-  onNavigateNotification,
 }: TopBarProps) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
@@ -142,22 +117,6 @@ export function TopBar({
         </nav>
 
         <div className="flex items-center gap-1 sm:gap-2 shrink-0">
-          <NotificationCenter
-            notifications={notifications}
-            unreadCount={unreadNotificationsCount}
-            prefs={notificationPrefs}
-            externalOpenRequest={notificationOpenRequest}
-            onUpdatePrefs={onUpdateNotificationPrefs}
-            onMarkRead={onMarkNotificationRead}
-            onMarkAllRead={onMarkAllNotificationsRead}
-            onDelete={onDeleteNotification}
-            onClearAll={onClearNotifications}
-            onNavigate={(item) => {
-              setMobileMenuOpen(false);
-              onNavigateNotification(item);
-            }}
-          />
-
           {/* Founders-only App Users Directory Icon Button */}
           {profile?.role === "founder" && (
             <button

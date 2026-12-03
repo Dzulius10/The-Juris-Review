@@ -2,7 +2,6 @@ import { useEffect, useState } from "react";
 import {
   ArrowRight,
   BarChart3,
-  Bell,
   Bookmark,
   Flame,
   Layers,
@@ -21,7 +20,7 @@ const ALL_WIDGETS: Array<{ id: DashboardWidgetId; label: string }> = [
   { id: "study-goal", label: "Daily Study Goal" },
   { id: "quick-actions", label: "Quick Shortcuts" },
   { id: "peer-lounge", label: "Peer Lounge" },
-  { id: "reading-focus", label: "Shelf & Alerts" },
+  { id: "reading-focus", label: "Personal Shelf" },
 ];
 
 function readPinnedWidgets(): DashboardWidgetId[] {
@@ -47,14 +46,12 @@ interface DashboardWidgetsProps {
   endorsedCount: number;
   notesCount: number;
   flashcardsCount?: number;
-  unreadNotificationsCount: number;
   recentThreads: DiscussionThread[];
   onSelectTab: (tab: AppNavTab) => void;
   onOpenDiscussionThread: (threadId: string) => void;
   onOpenImport: () => void;
   onOpenSummarizer?: () => void;
   onUpdateDailyGoal: (minutes: number) => void;
-  onOpenNotifications: () => void;
   onOpenShelf?: (subTab?: "saved" | "endorsed" | "queued" | "notes") => void;
 }
 
@@ -76,14 +73,12 @@ export function DashboardWidgets({
   endorsedCount,
   notesCount,
   flashcardsCount = 0,
-  unreadNotificationsCount,
   recentThreads,
   onSelectTab,
   onOpenDiscussionThread,
   onOpenImport,
   onOpenSummarizer,
   onUpdateDailyGoal,
-  onOpenNotifications,
   onOpenShelf,
 }: DashboardWidgetsProps) {
   const [pinnedWidgets, setPinnedWidgets] = useState<DashboardWidgetId[]>(() =>
@@ -384,12 +379,12 @@ export function DashboardWidgets({
             </article>
           )}
 
-          {/* 4. Study Shelf & Alerts Widget */}
+          {/* 4. Personal Study Shelf Widget */}
           {pinnedWidgets.includes("reading-focus") && (
             <article className="p-4 rounded-xl border border-neutral-800 bg-neutral-950 flex flex-col justify-between gap-3 min-w-0 overflow-hidden">
               <div className="flex items-center justify-between gap-2 min-w-0">
                 <p className="text-[10px] font-mono uppercase tracking-wider text-neutral-400">
-                  Shelf &amp; Alerts
+                  Personal Shelf
                 </p>
                 <Bookmark className="w-3.5 h-3.5 text-neutral-400 shrink-0" />
               </div>
@@ -452,18 +447,6 @@ export function DashboardWidgets({
                   className="text-xs font-medium text-neutral-300 hover:text-white cursor-pointer whitespace-nowrap"
                 >
                   Open Shelf
-                </button>
-                <button
-                  type="button"
-                  onClick={onOpenNotifications}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-neutral-800 bg-black hover:border-white text-[11px] font-medium text-white cursor-pointer whitespace-nowrap tabular-nums"
-                >
-                  <Bell className="w-3 h-3" />
-                  <span>
-                    {unreadNotificationsCount > 0
-                      ? `${unreadNotificationsCount} alerts`
-                      : "Alerts"}
-                  </span>
                 </button>
               </div>
             </article>

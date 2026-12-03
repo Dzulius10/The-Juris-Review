@@ -792,6 +792,126 @@
         "createdAtLabel",
         "createdAt"
       ]
+    },
+    "CallInviteDoc": {
+      "title": "CallInviteDoc",
+      "description": "Real-time incoming audio/video call invitation delivered across devices and backend instances.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "callId": { "type": "string" },
+        "roomId": { "type": "string" },
+        "roomKind": { "type": "string", "enum": ["public", "private", "chamber"] },
+        "roomTitle": { "type": "string" },
+        "mode": { "type": "string", "enum": ["audio", "video"] },
+        "callerUid": { "type": "string" },
+        "callerName": { "type": "string" },
+        "callerAvatarUrl": { "type": "string" },
+        "targetUids": { "type": "array" },
+        "status": { "type": "string", "enum": ["ringing", "answered", "declined", "cancelled", "ended"] },
+        "respondedByUid": { "type": "string" },
+        "createdAtMs": { "type": "integer" },
+        "expiresAtMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "callId",
+        "roomId",
+        "roomKind",
+        "roomTitle",
+        "mode",
+        "callerUid",
+        "callerName",
+        "targetUids",
+        "status",
+        "createdAtMs",
+        "expiresAtMs",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CallRoomDoc": {
+      "title": "CallRoomDoc",
+      "description": "Call signaling room anchor document for real-time audio/video sessions.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "roomId": { "type": "string" },
+        "createdByUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "roomId", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "CallRoomPeerDoc": {
+      "title": "CallRoomPeerDoc",
+      "description": "Active participant presence and media state inside a live audio/video call room.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "roomId": { "type": "string" },
+        "peerId": { "type": "string" },
+        "uid": { "type": "string" },
+        "displayName": { "type": "string" },
+        "track": { "type": "string" },
+        "country": { "type": "string" },
+        "avatarUrl": { "type": "string" },
+        "mode": { "type": "string", "enum": ["audio", "video"] },
+        "muted": { "type": "boolean" },
+        "videoOff": { "type": "boolean" },
+        "p2pPeers": { "type": "array" },
+        "joinedAtMs": { "type": "integer" },
+        "lastSeenAtMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "roomId",
+        "peerId",
+        "uid",
+        "displayName",
+        "track",
+        "country",
+        "mode",
+        "muted",
+        "videoOff",
+        "joinedAtMs",
+        "lastSeenAtMs",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CallRoomSignalDoc": {
+      "title": "CallRoomSignalDoc",
+      "description": "Directed WebRTC SDP offer/answer and ICE candidate signaling packet between two call peers.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "roomId": { "type": "string" },
+        "fromPeerId": { "type": "string" },
+        "fromUid": { "type": "string" },
+        "toPeerId": { "type": "string" },
+        "toUid": { "type": "string" },
+        "kind": { "type": "string", "enum": ["offer", "answer", "candidate", "bye"] },
+        "payload": { "type": "string" },
+        "createdAtMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "roomId",
+        "fromPeerId",
+        "fromUid",
+        "toPeerId",
+        "toUid",
+        "kind",
+        "payload",
+        "createdAtMs",
+        "createdAt"
+      ]
     }
   },
   "auth": {
@@ -885,6 +1005,22 @@
     "/userModeration/{userId}": {
       "schema": { "$ref": "#/entities/UserModerationDoc" },
       "description": "Weekly rolling report counts and 8-hour suspension holds when reports exceed 5 in a week."
+    },
+    "/callInvites/{inviteId}": {
+      "schema": { "$ref": "#/entities/CallInviteDoc" },
+      "description": "Cross-device incoming audio and video call invitations."
+    },
+    "/callRooms/{roomId}": {
+      "schema": { "$ref": "#/entities/CallRoomDoc" },
+      "description": "Call signaling room anchor document."
+    },
+    "/callRooms/{roomId}/peers/{peerId}": {
+      "schema": { "$ref": "#/entities/CallRoomPeerDoc" },
+      "description": "Active participants and media states in a call room."
+    },
+    "/callRooms/{roomId}/signals/{signalId}": {
+      "schema": { "$ref": "#/entities/CallRoomSignalDoc" },
+      "description": "Directed WebRTC SDP and ICE signaling packets between call participants."
     }
   }
 }
