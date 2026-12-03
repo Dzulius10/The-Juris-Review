@@ -144,25 +144,26 @@ export function CallsView({
     if (!profile?.uid) return [];
     if (roomKind === "private") {
       const chat = privateChats.find((c) => c.id === roomId);
-      if (!chat || chat.participants.length > 30) return [];
+      if (!chat) return [];
       return Array.from(
         new Set(
-          chat.participants
-            .map((p) => p.uid)
-            .filter((u) => Boolean(u) && u !== profile.uid)
+          [
+            ...(chat.participantUids ?? []),
+            ...chat.participants.map((p) => p.uid),
+          ].filter((u) => Boolean(u) && u !== profile.uid)
         )
       );
     }
     if (roomKind === "chamber") {
       if (roomId === DEFAULT_CHAMBER_ROOM_ID) {
-        const chamberMembers = memberDirectory.filter(
-          (m) =>
-            m.uid !== profile.uid &&
-            (m.role === "founder" || m.role === "member")
-        );
-        return chamberMembers.length <= 30
-          ? chamberMembers.map((m) => m.uid)
-          : [];
+        return memberDirectory
+          .filter(
+            (m) =>
+              m.uid !== profile.uid &&
+              (m.role === "founder" || m.role === "member")
+          )
+          .sort((a, b) => Number(Boolean(b.isOnline)) - Number(Boolean(a.isOnline)))
+          .map((m) => m.uid);
       }
       const room = chamberRooms.find((r) => r.id === roomId);
       if (!room) return [];
@@ -176,10 +177,24 @@ export function CallsView({
       for (const u of room.participantUids ?? []) {
         if (u && u !== profile.uid) uidSet.add(u);
       }
-      const list = Array.from(uidSet);
-      return list.length <= 30 ? list : [];
+      for (const p of room.participants ?? []) {
+        if (p.uid && p.uid !== profile.uid) uidSet.add(p.uid);
+      }
+      return Array.from(uidSet);
     }
-    return [];
+    // Public topic room: prioritize topic creator + online directory members
+    const uidSet = new Set<string>();
+    const thread = threads.find((t) => t.id === roomId);
+    if (thread?.creatorUid && thread.creatorUid !== profile.uid) {
+      uidSet.add(thread.creatorUid);
+    }
+    const sortedMembers = [...memberDirectory].sort(
+      (a, b) => Number(Boolean(b.isOnline)) - Number(Boolean(a.isOnline))
+    );
+    for (const m of sortedMembers) {
+      if (m.uid && m.uid !== profile.uid) uidSet.add(m.uid);
+    }
+    return Array.from(uidSet);
   };
 
   const upcomingScheduledCalls = useMemo(() => {
@@ -296,9 +311,7 @@ export function CallsView({
               roomTitle,
               mode: effMode,
               isLargeGroupVoiceChat: voiceChatOnly,
-              targetUids: voiceChatOnly
-                ? []
-                : resolveTargetUids(roomKind, roomId),
+              targetUids: resolveTargetUids(roomKind, roomId),
             });
           }
         }}
@@ -420,9 +433,7 @@ export function CallsView({
                                 roomTitle,
                                 mode: effMode,
                                 isLargeGroupVoiceChat: isVoiceChatOnly,
-                                targetUids: isVoiceChatOnly
-                                  ? []
-                                  : resolveTargetUids("private", chat.id),
+                                targetUids: resolveTargetUids("private", chat.id),
                               });
                             }}
                             className="px-3.5 py-1.5 rounded-full bg-white text-black text-xs font-semibold hover:bg-neutral-200 inline-flex items-center gap-1.5 cursor-pointer shrink-0"
@@ -484,9 +495,7 @@ export function CallsView({
                                 roomTitle: room.title,
                                 mode: effMode,
                                 isLargeGroupVoiceChat: isVoiceChatOnly,
-                                targetUids: isVoiceChatOnly
-                                  ? []
-                                  : resolveTargetUids("chamber", room.id),
+                                targetUids: resolveTargetUids("chamber", room.id),
                               });
                             }}
                             className="px-3.5 py-1.5 rounded-full bg-white text-black text-xs font-semibold hover:bg-neutral-200 inline-flex items-center gap-1.5 cursor-pointer shrink-0"

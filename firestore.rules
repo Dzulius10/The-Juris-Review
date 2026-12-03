@@ -1593,8 +1593,8 @@ service cloud.firestore {
       allow get: if isValidId(submissionId) &&
         isAuthenticated() &&
         (resource == null || resource.data.submitterUid == request.auth.uid || isFounder());
-      allow list: if isAuthenticated() &&
-        (resource.data.submitterUid == request.auth.uid || isFounder());
+      allow list: if isAuthenticated() && resource.data.submitterUid == request.auth.uid;
+      allow list: if isFounder();
       allow create: if isValidId(submissionId) &&
         isAuthenticated() &&
         hasValidEssaySubmissionFields(request.resource.data, submissionId) &&
@@ -2243,12 +2243,9 @@ service cloud.firestore {
           resource.data.targetUid == request.auth.uid ||
           isFounder()
         );
-      allow list: if isAuthenticated() &&
-        (
-          resource.data.reporterUid == request.auth.uid ||
-          resource.data.targetUid == request.auth.uid ||
-          isFounder()
-        );
+      allow list: if isAuthenticated() && resource.data.reporterUid == request.auth.uid;
+      allow list: if isAuthenticated() && resource.data.targetUid == request.auth.uid;
+      allow list: if isFounder();
       allow create: if isValidId(reportId) &&
         isAuthenticated() &&
         hasValidUserReportFields(request.resource.data, reportId) &&
@@ -2538,11 +2535,8 @@ service cloud.firestore {
           (resource.data.targetUids is list && request.auth.uid in resource.data.targetUids) ||
           isFounder()
         );
-      allow list: if isAuthenticated() &&
-        (
-          resource.data.callerUid == request.auth.uid ||
-          (resource.data.targetUids is list && request.auth.uid in resource.data.targetUids)
-        );
+      allow list: if isAuthenticated() && resource.data.callerUid == request.auth.uid;
+      allow list: if isAuthenticated() && request.auth.uid in resource.data.targetUids;
       allow create: if isValidId(inviteId) &&
         isAuthenticated() &&
         hasValidCallInviteFields(request.resource.data, inviteId) &&
@@ -2614,9 +2608,7 @@ service cloud.firestore {
 
       match /peers/{peerId} {
         allow get: if isValidId(roomId) && isValidId(peerId) && isAuthenticated();
-        allow list: if isValidId(roomId) &&
-          isAuthenticated() &&
-          resource.data.roomId == roomId;
+        allow list: if isValidId(roomId) && isAuthenticated();
         allow create: if isValidId(roomId) &&
           isValidId(peerId) &&
           isAuthenticated() &&
@@ -2666,10 +2658,10 @@ service cloud.firestore {
           );
         allow list: if isValidId(roomId) &&
           isAuthenticated() &&
-          (
-            resource.data.toUid == request.auth.uid ||
-            resource.data.fromUid == request.auth.uid
-          );
+          resource.data.toUid == request.auth.uid;
+        allow list: if isValidId(roomId) &&
+          isAuthenticated() &&
+          resource.data.fromUid == request.auth.uid;
         allow create: if isValidId(roomId) &&
           isValidId(signalId) &&
           isAuthenticated() &&

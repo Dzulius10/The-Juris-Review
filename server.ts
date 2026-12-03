@@ -2212,7 +2212,7 @@ async function startServer() {
           .map((u) => String(u || "").trim())
           .filter((u) => u && u !== input.callerUid)
       )
-    ).slice(0, 35);
+    ).slice(0, 100);
     if (cleanTargets.length === 0) return null;
 
     const invite: IncomingCallInvite = {

@@ -2224,7 +2224,8 @@ export function DiscussionsView({
           }))
         );
       },
-      () => {
+      (err) => {
+        console.warn("Room call peers listener error:", err.message);
         if (active) setRoomCallPeers([]);
       }
     );
@@ -2874,42 +2875,77 @@ export function DiscussionsView({
     });
   };
 
+  const getRingTargetUidsForChamberRoom = (room: ChamberRoomThread): string[] => {
+    if (!profile) return [];
+    if (room.id === DEFAULT_CHAMBER_ROOM_ID) {
+      return memberDirectory
+        .filter(
+          (m) =>
+            m.uid !== profile.uid &&
+            (m.role === "founder" || m.role === "member")
+        )
+        .sort((a, b) => Number(Boolean(b.isOnline)) - Number(Boolean(a.isOnline)))
+        .map((m) => m.uid);
+    }
+    const uidSet = new Set<string>();
+    if (room.creatorUid && room.creatorUid !== profile.uid) {
+      uidSet.add(room.creatorUid);
+    }
+    for (const u of room.adminUids ?? []) {
+      if (u && u !== profile.uid) uidSet.add(u);
+    }
+    for (const u of room.participantUids ?? []) {
+      if (u && u !== profile.uid) uidSet.add(u);
+    }
+    for (const p of room.participants ?? []) {
+      if (p.uid && p.uid !== profile.uid) uidSet.add(p.uid);
+    }
+    return Array.from(uidSet);
+  };
+
   const getRingTargetUidsForActiveRoom = (): string[] => {
     if (!profile || !activeRoom) return [];
     if (activeRoom.kind === "private" && activePrivateChat) {
-      if (activePrivateChat.participants.length > 30) return [];
-      return activePrivateChat.participants
-        .map((p) => p.uid)
-        .filter((u) => u && u !== profile.uid);
+      return Array.from(
+        new Set(
+          [
+            ...(activePrivateChat.participantUids ?? []),
+            ...activePrivateChat.participants.map((p) => p.uid),
+          ].filter((u) => Boolean(u) && u !== profile.uid)
+        )
+      );
     }
     if (activeRoom.kind === "chamber") {
       if (activeChamberRoom && activeChamberRoom.id !== DEFAULT_CHAMBER_ROOM_ID) {
-        const uidSet = new Set<string>();
-        if (activeChamberRoom.creatorUid && activeChamberRoom.creatorUid !== profile.uid) {
-          uidSet.add(activeChamberRoom.creatorUid);
-        }
-        for (const u of activeChamberRoom.adminUids ?? []) {
-          if (u && u !== profile.uid) uidSet.add(u);
-        }
-        for (const u of activeChamberRoom.participantUids ?? []) {
-          if (u && u !== profile.uid) uidSet.add(u);
-        }
-        for (const p of activeChamberRoom.participants ?? []) {
-          if (p.uid && p.uid !== profile.uid) uidSet.add(p.uid);
-        }
-        const list = Array.from(uidSet);
-        return list.length <= 30 ? list : [];
+        return getRingTargetUidsForChamberRoom(activeChamberRoom);
       }
-      const chamberMembers = memberDirectory.filter(
-        (m) =>
-          m.uid !== profile.uid &&
-          (m.role === "founder" || m.role === "member")
-      );
-      if (chamberMembers.length <= 30) {
-        return chamberMembers.map((m) => m.uid);
+      return memberDirectory
+        .filter(
+          (m) =>
+            m.uid !== profile.uid &&
+            (m.role === "founder" || m.role === "member")
+        )
+        .sort((a, b) => Number(Boolean(b.isOnline)) - Number(Boolean(a.isOnline)))
+        .map((m) => m.uid);
+    }
+    // Public topic room: notify creator, active recent posters, and online directory members
+    const uidSet = new Set<string>();
+    if (activeThread?.creatorUid && activeThread.creatorUid !== profile.uid) {
+      uidSet.add(activeThread.creatorUid);
+    }
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const senderUid = messages[i]?.senderUid;
+      if (senderUid && senderUid !== profile.uid) {
+        uidSet.add(senderUid);
       }
     }
-    return [];
+    const sortedMembers = [...memberDirectory].sort(
+      (a, b) => Number(Boolean(b.isOnline)) - Number(Boolean(a.isOnline))
+    );
+    for (const m of sortedMembers) {
+      if (m.uid && m.uid !== profile.uid) uidSet.add(m.uid);
+    }
+    return Array.from(uidSet);
   };
 
   const launchCallAndPostLog = (
@@ -2919,9 +2955,7 @@ export function DiscussionsView({
   ) => {
     if (!profile || !activeRoom) return;
     const resolvedTitle = titleOverride || activeRoom.id;
-    const targetUids = isLargeGroupVoiceChat
-      ? []
-      : getRingTargetUidsForActiveRoom();
+    const targetUids = getRingTargetUidsForActiveRoom();
     recordCallHistoryEntry({
       id: `call-${Date.now()}`,
       roomKind: activeRoom.kind,
@@ -8512,9 +8546,7 @@ export function DiscussionsView({
                                                          ? "audio"
                                                          : att.scheduledCallMeta?.mode || "video",
                                                        isLargeGroupVoiceChat: voiceOnly,
-                                                       targetUids: voiceOnly
-                                                         ? []
-                                                         : getRingTargetUidsForActiveRoom(),
+                                                       targetUids: getRingTargetUidsForActiveRoom(),
                                                      });
                                                    }
                                                  }}
@@ -8543,9 +8575,7 @@ export function DiscussionsView({
                                                        ? "video"
                                                        : "audio",
                                                    isLargeGroupVoiceChat: voiceOnly,
-                                                   targetUids: voiceOnly
-                                                     ? []
-                                                     : getRingTargetUidsForActiveRoom(),
+                                                   targetUids: getRingTargetUidsForActiveRoom(),
                                                  });
                                                }
                                              }}
@@ -10993,11 +11023,14 @@ export function DiscussionsView({
                         roomTitle: title,
                         mode: effMode,
                         isLargeGroupVoiceChat: voiceOnly,
-                        targetUids: voiceOnly
-                          ? []
-                          : chat.participants
-                              .filter((p) => p.uid !== profile?.uid)
-                              .map((p) => p.uid),
+                        targetUids: Array.from(
+                          new Set(
+                            [
+                              ...(chat.participantUids ?? []),
+                              ...chat.participants.map((p) => p.uid),
+                            ].filter((u) => Boolean(u) && u !== profile?.uid)
+                          )
+                        ),
                       });
                     }}
                     className="w-full px-4 py-3 flex items-center justify-between gap-3 hover:bg-neutral-900 text-left cursor-pointer"
@@ -11048,6 +11081,7 @@ export function DiscussionsView({
                         roomTitle: room.title,
                         mode: effMode,
                         isLargeGroupVoiceChat: voiceOnly,
+                        targetUids: getRingTargetUidsForChamberRoom(room),
                       });
                     }}
                     className="w-full px-4 py-3 flex items-center justify-between gap-3 hover:bg-neutral-900 text-left cursor-pointer"

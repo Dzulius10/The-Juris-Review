@@ -310,7 +310,41 @@ export default function App() {
   const profileRef = useRef<StudentProfile | null>(null);
   profileRef.current = profile;
   const globalCallWsRef = useRef<WebSocket | null>(null);
-  const dismissedCallIdsRef = useRef<Set<string>>(new Set());
+  const dismissedCallIdsRef = useRef<Set<string>>(
+    (() => {
+      try {
+        if (typeof window !== "undefined") {
+          const raw = window.sessionStorage.getItem("tjr_dismissed_call_ids_v1");
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            if (Array.isArray(parsed)) {
+              return new Set(
+                parsed.filter((id): id is string => typeof id === "string")
+              );
+            }
+          }
+        }
+      } catch {
+        // ignore storage errors
+      }
+      return new Set<string>();
+    })()
+  );
+  const markCallDismissed = useCallback((callId: string) => {
+    if (!callId) return;
+    dismissedCallIdsRef.current.add(callId);
+    try {
+      if (typeof window !== "undefined") {
+        const recent = Array.from(dismissedCallIdsRef.current).slice(-100);
+        window.sessionStorage.setItem(
+          "tjr_dismissed_call_ids_v1",
+          JSON.stringify(recent)
+        );
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
   const notifiedCallIdsRef = useRef<Set<string>>(new Set());
   const activeOutgoingInviteIdRef = useRef<string | null>(null);
   const firestoreInvitesRef = useRef<IncomingCallInvite[]>([]);
@@ -1054,10 +1088,11 @@ export default function App() {
     (
       roomId: string,
       action: "answer" | "decline" | "cancel",
-      inviteId?: string
+      inviteId?: string,
+      isGroupInvite?: boolean
     ) => {
       const uid = profileRef.current?.uid;
-      if (uid && inviteId) {
+      if (uid && inviteId && (action === "cancel" || !isGroupInvite)) {
         void respondToCallInvite({
           inviteId,
           uid,
@@ -1125,7 +1160,12 @@ export default function App() {
       callerName: currentProfile.displayName,
       callerAvatarUrl: currentProfile.avatarUrl,
       targetUids: call.targetUids,
-    }).catch(() => {});
+    }).catch((err) => {
+      console.warn(
+        "Failed to create Firestore call invite:",
+        err instanceof Error ? err.message : String(err)
+      );
+    });
 
     const payload = {
       type: "ring-call",
@@ -1156,8 +1196,9 @@ export default function App() {
 
   const answerIncomingCall = useCallback(
     (inv: IncomingCallInvite) => {
-      dismissedCallIdsRef.current.add(inv.callId);
-      sendCallRespond(inv.roomId, "answer", inv.inviteId);
+      markCallDismissed(inv.callId);
+      const isGroupInvite = (inv.targetUids?.length ?? 0) > 1;
+      sendCallRespond(inv.roomId, "answer", inv.inviteId, isGroupInvite);
       setIncomingCall(null);
       setRingtoneMuted(false);
       setActiveArticleId(null);
@@ -1167,7 +1208,8 @@ export default function App() {
         roomKind: inv.roomKind,
         roomTitle: inv.roomTitle,
         mode: inv.mode,
-        isLargeGroupVoiceChat: false,
+        isLargeGroupVoiceChat:
+          inv.roomKind === "public" || (inv.targetUids?.length ?? 0) > 20,
       });
       setJumpToDiscussionRoom({
         kind: inv.roomKind,
@@ -1177,17 +1219,18 @@ export default function App() {
       setCallMinimized(false);
       setActiveTab("discussions");
     },
-    [sendCallRespond]
+    [markCallDismissed, sendCallRespond]
   );
 
   const declineIncomingCall = useCallback(
     (inv: IncomingCallInvite) => {
-      dismissedCallIdsRef.current.add(inv.callId);
-      sendCallRespond(inv.roomId, "decline", inv.inviteId);
+      markCallDismissed(inv.callId);
+      const isGroupInvite = (inv.targetUids?.length ?? 0) > 1;
+      sendCallRespond(inv.roomId, "decline", inv.inviteId, isGroupInvite);
       setIncomingCall((prev) => (prev?.callId === inv.callId ? null : prev));
       setRingtoneMuted(false);
     },
-    [sendCallRespond]
+    [markCallDismissed, sendCallRespond]
   );
 
   // Global App-Wide Incoming Call Listener (Firestore Primary + WebSocket/Polling Boost)
@@ -1288,7 +1331,9 @@ export default function App() {
         }));
         reconcileInvites();
       },
-      () => {}
+      (err) => {
+        console.warn("Incoming call invite listener error:", err.message);
+      }
     );
 
     const connectWs = () => {
@@ -1420,7 +1465,7 @@ export default function App() {
 
     const currentCallId = incomingCall.callId;
     const autoExpireTimer = window.setTimeout(() => {
-      dismissedCallIdsRef.current.add(currentCallId);
+      markCallDismissed(currentCallId);
       setIncomingCall((prev) =>
         prev?.callId === currentCallId ? null : prev
       );
@@ -1533,7 +1578,7 @@ export default function App() {
           roomKind,
           roomTitle: item.targetRoomTitle || "Legal Call",
           mode,
-          isLargeGroupVoiceChat: false,
+          isLargeGroupVoiceChat: roomKind === "public",
         });
         setJumpToDiscussionRoom({
           kind: roomKind,

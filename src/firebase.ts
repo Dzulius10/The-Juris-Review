@@ -6132,7 +6132,7 @@ export async function createCallInvite(input: {
         .map((u) => sanitizeCallId(u))
         .filter((u) => u && u !== input.callerUid)
     )
-  ).slice(0, 100);
+  );
   if (safeTargets.length === 0 || !auth.currentUser) {
     return "";
   }
@@ -6142,28 +6142,40 @@ export async function createCallInvite(input: {
   const safeCallId = sanitizeCallId(input.callId);
   const safeRoomId = sanitizeCallId(input.roomId);
   const now = Date.now();
-  const payload: Record<string, unknown> = {
-    id: safeInviteId,
-    callId: safeCallId,
-    roomId: safeRoomId,
-    roomKind: input.roomKind,
-    roomTitle: clampString(input.roomTitle, "The Juris Review Call", 160),
-    mode: input.mode === "video" ? "video" : "audio",
-    callerUid: input.callerUid,
-    callerName: clampString(input.callerName, "Member", 80),
-    targetUids: safeTargets,
-    status: "ringing",
-    createdAtMs: now,
-    expiresAtMs: now + 60_000,
-    createdAt: serverTimestamp(),
-    updatedAt: serverTimestamp(),
-  };
   const callerAv = sanitizeAvatarUrl(input.callerAvatarUrl);
-  if (callerAv) {
-    payload.callerAvatarUrl = callerAv;
+
+  const chunks: string[][] = [];
+  for (let i = 0; i < safeTargets.length; i += 100) {
+    chunks.push(safeTargets.slice(i, i + 100));
   }
+
   try {
-    await setDoc(doc(db, "callInvites", safeInviteId), payload);
+    await Promise.all(
+      chunks.map((chunkTargets, idx) => {
+        const chunkInviteId =
+          idx === 0 ? safeInviteId : sanitizeCallId(`${safeInviteId}_c${idx}`);
+        const payload: Record<string, unknown> = {
+          id: chunkInviteId,
+          callId: safeCallId,
+          roomId: safeRoomId,
+          roomKind: input.roomKind,
+          roomTitle: clampString(input.roomTitle, "The Juris Review Call", 160),
+          mode: input.mode === "video" ? "video" : "audio",
+          callerUid: input.callerUid,
+          callerName: clampString(input.callerName, "Member", 80),
+          targetUids: chunkTargets,
+          status: "ringing",
+          createdAtMs: now,
+          expiresAtMs: now + 60_000,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        };
+        if (callerAv) {
+          payload.callerAvatarUrl = callerAv;
+        }
+        return setDoc(doc(db, "callInvites", chunkInviteId), payload);
+      })
+    );
     return safeInviteId;
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, `callInvites/${safeInviteId}`);
@@ -6301,7 +6313,7 @@ export function subscribeIncomingCallInvites(
             inv.status === "ringing" &&
             inv.callerUid !== uid &&
             inv.roomId.length > 0 &&
-            inv.expiresAtMs > now
+            inv.expiresAtMs > now - 45_000
         )
         .sort((a, b) => b.createdAtMs - a.createdAtMs);
       onData(invites);
@@ -6357,7 +6369,9 @@ export async function joinFirestoreCallRoom(input: {
 
   // Clean up any stale peer entries left behind by this same user on previous tabs/reloads
   try {
-    const existingSnap = await getDocs(query(peersCol, limit(40)));
+    const existingSnap = await getDocs(
+      query(peersCol, where("uid", "==", input.uid), limit(20))
+    );
     await Promise.all(
       existingSnap.docs.map(async (d) => {
         const data = d.data() as Record<string, unknown>;
@@ -6470,12 +6484,25 @@ export function subscribeCallRoomPeers(
   return onSnapshot(
     q,
     (snapshot) => {
-      const cutoff = Date.now() - 45_000;
+      const cutoff = Date.now() - 180_000;
       const peers: FirestoreCallPeer[] = snapshot.docs
         .map((d): FirestoreCallPeer => {
           const data = d.data() as Record<string, unknown>;
           const mode: FirestoreCallPeer["mode"] =
             data.mode === "video" ? "video" : "audio";
+          const updatedAtTs = data.updatedAt as
+            | { toMillis?: () => number }
+            | undefined;
+          const serverUpdatedAtMs =
+            updatedAtTs && typeof updatedAtTs.toMillis === "function"
+              ? updatedAtTs.toMillis()
+              : 0;
+          const rawLastSeenAtMs =
+            typeof data.lastSeenAtMs === "number" ? data.lastSeenAtMs : 0;
+          const effectiveLastSeenAtMs = Math.max(
+            rawLastSeenAtMs,
+            serverUpdatedAtMs
+          );
           return {
             id: String(data.id ?? d.id),
             roomId: String(data.roomId ?? safeRoomId),
@@ -6499,8 +6526,7 @@ export function subscribeCallRoomPeers(
               : {}),
             joinedAtMs:
               typeof data.joinedAtMs === "number" ? data.joinedAtMs : 0,
-            lastSeenAtMs:
-              typeof data.lastSeenAtMs === "number" ? data.lastSeenAtMs : 0,
+            lastSeenAtMs: effectiveLastSeenAtMs,
           };
         })
         .filter((p) => p.uid.length > 0 && p.lastSeenAtMs >= cutoff)

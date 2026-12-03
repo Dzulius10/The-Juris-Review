@@ -630,7 +630,12 @@ export function DiscussionCallPanel({
       callerName: profile.displayName,
       callerAvatarUrl: profile.avatarUrl,
       targetUids: [targetUid],
-    }).catch(() => {});
+    }).catch((err) => {
+      console.warn(
+        "Failed to ring participant:",
+        err instanceof Error ? err.message : String(err)
+      );
+    });
 
     // Local pod WS/HTTP boost
     try {
@@ -1187,8 +1192,11 @@ export function DiscussionCallPanel({
           await sendDirectSignal(targetPeer.peerId, targetPeer.uid, {
             sdp: pc.localDescription,
           });
-        } catch {
-          // Ignore transient negotiation failure
+        } catch (err) {
+          console.warn(
+            "WebRTC offer negotiation notice:",
+            err instanceof Error ? err.message : String(err)
+          );
         } finally {
           makingOfferRef.current.set(targetPeer.peerId, false);
         }
@@ -1358,7 +1366,12 @@ export function DiscussionCallPanel({
       const next = prev
         .catch(() => {})
         .then(task)
-        .catch(() => {});
+        .catch((err) => {
+          console.warn(
+            "WebRTC signal processing notice:",
+            err instanceof Error ? err.message : String(err)
+          );
+        });
       signalQueuesRef.current.set(fromPeerId, next);
     },
     []
@@ -1784,6 +1797,11 @@ export function DiscussionCallPanel({
               // ignore malformed signaling JSON
             }
           }
+        },
+        (err) => {
+          if (!active || !mountedRef.current || terminatedRef.current) return;
+          console.warn("Call signal listener error:", err.message);
+          setCallNotice(err.message || "Reconnecting call signaling...");
         }
       );
 
