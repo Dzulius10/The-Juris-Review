@@ -209,6 +209,15 @@ function VideoTile({
   const [liveAudioTracks, setLiveAudioTracks] = useState(0);
   const [isNativePip, setIsNativePip] = useState(false);
 
+  const isP2pConnected =
+    iceState === "connected" || iceState === "completed";
+  const showDirectVideo =
+    !isVideoOff &&
+    liveVideoTracks > 0 &&
+    (muted || isP2pConnected || !relayVideoUrl);
+  const showRelayVideo =
+    !showDirectVideo && !isVideoOff && Boolean(relayVideoUrl);
+
   useEffect(() => {
     if (!stream) {
       setLiveVideoTracks(0);
@@ -224,6 +233,16 @@ function VideoTile({
       setLiveAudioTracks(
         stream.getAudioTracks().filter((t) => t.readyState === "live").length
       );
+      const v = videoRef.current;
+      if (v && v.srcObject === stream && v.paused) {
+        void v.play().catch(() => {});
+      }
+      const el = audioRef.current;
+      if (!muted && el && el.srcObject === stream && !el.muted && el.paused) {
+        void el.play().catch(() => {
+          onAudioAutoplayBlocked?.();
+        });
+      }
     };
     sync();
     stream.addEventListener("addtrack", sync);
@@ -243,20 +262,13 @@ function VideoTile({
         t.removeEventListener("ended", sync);
       });
     };
-  }, [stream]);
-
-  const isP2pConnected =
-    iceState === "connected" || iceState === "completed";
-  const showDirectVideo =
-    !isVideoOff &&
-    liveVideoTracks > 0 &&
-    (muted || isP2pConnected || !relayVideoUrl);
-  const showRelayVideo =
-    !showDirectVideo && !isVideoOff && Boolean(relayVideoUrl);
+  }, [stream, muted, onAudioAutoplayBlocked]);
 
   useEffect(() => {
     const v = videoRef.current;
     if (!v) return;
+    v.muted = true;
+    v.playsInline = true;
     v.srcObject = showDirectVideo ? stream : null;
     if (showDirectVideo && stream) {
       void v.play().catch(() => {});
@@ -274,6 +286,7 @@ function VideoTile({
   useEffect(() => {
     const el = audioRef.current;
     if (muted || !el) return;
+    el.volume = 1;
     if (el.srcObject !== stream) {
       el.srcObject = stream;
     }
@@ -323,7 +336,12 @@ function VideoTile({
 
   if (hiddenAudioOnly) {
     return !muted ? (
-      <audio ref={audioRef} autoPlay playsInline className="hidden" />
+      <audio
+        ref={audioRef}
+        autoPlay
+        playsInline
+        className="sr-only pointer-events-none"
+      />
     ) : null;
   }
 
@@ -331,7 +349,12 @@ function VideoTile({
     return (
       <div className="relative overflow-hidden border border-neutral-800/90 bg-neutral-950 text-white rounded-xl px-2.5 py-1.5 flex items-center justify-between gap-2 min-h-[48px]">
         {!muted && (
-          <audio ref={audioRef} autoPlay playsInline className="hidden" />
+          <audio
+            ref={audioRef}
+            autoPlay
+            playsInline
+            className="sr-only pointer-events-none"
+          />
         )}
         <div className="flex items-center gap-2 min-w-0">
           <div className="w-8 h-8 rounded-full bg-white text-black font-display font-semibold text-[11px] flex items-center justify-center shrink-0">
@@ -379,7 +402,12 @@ function VideoTile({
       }`}
     >
       {!muted && (
-        <audio ref={audioRef} autoPlay playsInline className="hidden" />
+        <audio
+          ref={audioRef}
+          autoPlay
+          playsInline
+          className="sr-only pointer-events-none"
+        />
       )}
 
       {showDirectVideo ? (
@@ -387,7 +415,7 @@ function VideoTile({
           ref={videoRef}
           autoPlay
           playsInline
-          muted={muted}
+          muted
           className={`w-full h-full object-cover ${mirror ? "-scale-x-100" : ""}`}
         />
       ) : showRelayVideo && relayVideoUrl ? (
@@ -495,12 +523,21 @@ function VideoTile({
 
 async function getUserMediaWithTimeout(
   constraints: MediaStreamConstraints,
-  timeoutMs = 7000
+  timeoutMs = 20000
 ): Promise<MediaStream> {
+  let timedOut = false;
   return Promise.race([
-    navigator.mediaDevices.getUserMedia(constraints),
+    navigator.mediaDevices.getUserMedia(constraints).then((stream) => {
+      if (timedOut) {
+        stream.getTracks().forEach((t) => t.stop());
+      }
+      return stream;
+    }),
     new Promise<never>((_, reject) =>
-      setTimeout(() => reject(new Error("MEDIA_TIMEOUT")), timeoutMs)
+      setTimeout(() => {
+        timedOut = true;
+        reject(new Error("MEDIA_TIMEOUT"));
+      }, timeoutMs)
     ),
   ]);
 }
@@ -557,6 +594,8 @@ export function DiscussionCallPanel({
   const profileRef = useRef(profile);
   profileRef.current = profile;
   const initialModeRef = useRef(initialMode);
+  const roomKindRef = useRef(roomKind);
+  roomKindRef.current = roomKind;
   const peerIdRef = useRef(
     sanitizeCallId(
       `peer-${profile.uid.slice(0, 8)}-${Date.now().toString(36)}-${Math.random()
@@ -566,6 +605,8 @@ export function DiscussionCallPanel({
   );
   const myJoinedAtMsRef = useRef<number>(Date.now());
   const terminatedRef = useRef(false);
+  const distinctRemoteUidsSeenRef = useRef<Set<string>>(new Set());
+  const autoStoppingPrivateCallRef = useRef(false);
   const wsRef = useRef<WebSocket | null>(null);
   const wsPingTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const firestoreHeartbeatTimerRef = useRef<ReturnType<typeof setInterval> | null>(
@@ -726,7 +767,6 @@ export function DiscussionCallPanel({
     relayPlayNextRef.current.clear();
     if (hiddenVideoRef.current) {
       hiddenVideoRef.current.srcObject = null;
-      hiddenVideoRef.current = null;
     }
   }, []);
 
@@ -747,9 +787,21 @@ export function DiscussionCallPanel({
             }
           })
           .catch(() => {});
+      } else if (relayPlayCtxRef.current.state === "running") {
+        setAudioAutoplayBlocked(false);
       }
     } catch {
       // ignore if AudioContext unavailable
+    }
+    try {
+      if (
+        relayAudioCtxRef.current &&
+        relayAudioCtxRef.current.state === "suspended"
+      ) {
+        void relayAudioCtxRef.current.resume().catch(() => {});
+      }
+    } catch {
+      // ignore AudioContext capture resume error
     }
   }, []);
 
@@ -826,16 +878,14 @@ export function DiscussionCallPanel({
         }
       }
 
-      if (!hiddenVideoRef.current) {
-        const vid = document.createElement("video");
-        vid.muted = true;
-        vid.playsInline = true;
-        vid.autoplay = true;
-        hiddenVideoRef.current = vid;
-      }
-      hiddenVideoRef.current.srcObject = stream;
-      if (stream && stream.getVideoTracks().length > 0) {
-        void hiddenVideoRef.current.play().catch(() => {});
+      if (hiddenVideoRef.current) {
+        hiddenVideoRef.current.muted = true;
+        hiddenVideoRef.current.playsInline = true;
+        hiddenVideoRef.current.autoplay = true;
+        hiddenVideoRef.current.srcObject = stream;
+        if (stream && stream.getVideoTracks().length > 0) {
+          void hiddenVideoRef.current.play().catch(() => {});
+        }
       }
 
       if (!relayVideoTimerRef.current) {
@@ -882,18 +932,6 @@ export function DiscussionCallPanel({
         return;
       }
 
-      lastRelayAudioAtRef.current.set(fromPeerId, Date.now());
-      if (entry && !entry.relayAudioReceiving) {
-        setRemotePeers((prev) => {
-          const cur = prev[fromPeerId];
-          if (!cur || cur.relayAudioReceiving) return prev;
-          return {
-            ...prev,
-            [fromPeerId]: { ...cur, relayAudioReceiving: true },
-          };
-        });
-      }
-
       if (
         !relayPlayCtxRef.current ||
         relayPlayCtxRef.current.state === "closed"
@@ -916,6 +954,18 @@ export function DiscussionCallPanel({
         return;
       }
 
+      lastRelayAudioAtRef.current.set(fromPeerId, Date.now());
+      if (entry && !entry.relayAudioReceiving) {
+        setRemotePeers((prev) => {
+          const cur = prev[fromPeerId];
+          if (!cur || cur.relayAudioReceiving) return prev;
+          return {
+            ...prev,
+            [fromPeerId]: { ...cur, relayAudioReceiving: true },
+          };
+        });
+      }
+
       const float32 = base64PcmToFloat32(base64Audio);
       if (float32.length === 0) return;
 
@@ -926,7 +976,8 @@ export function DiscussionCallPanel({
       src.buffer = buffer;
       src.connect(outCtx.destination);
 
-      const prevEnd = relayPlayNextRef.current.get(fromPeerId) ?? 0;
+      const rawPrevEnd = relayPlayNextRef.current.get(fromPeerId) ?? 0;
+      const prevEnd = rawPrevEnd > outCtx.currentTime + 1.2 ? 0 : rawPrevEnd;
       const startTime = Math.max(outCtx.currentTime + 0.02, prevEnd);
       relayPlayNextRef.current.set(fromPeerId, startTime + buffer.duration);
       src.start(startTime);
@@ -1023,7 +1074,7 @@ export function DiscussionCallPanel({
           wsRef.current.send(
             JSON.stringify({
               type: "signal",
-              roomId,
+              roomId: sanitizeCallId(roomId),
               targetPeerId,
               signal,
             })
@@ -1272,8 +1323,23 @@ export function DiscussionCallPanel({
       };
 
       pc.onconnectionstatechange = () => {
+        if (!mountedRef.current || terminatedRef.current) return;
         if (pc.connectionState === "closed") {
           pcsRef.current.delete(targetPeer.peerId);
+          return;
+        }
+        if (pc.connectionState === "connected") {
+          setRemotePeers((prev) => {
+            const entry = prev[targetPeer.peerId];
+            if (!entry || entry.iceState === "connected" || entry.iceState === "completed") {
+              return prev;
+            }
+            return {
+              ...prev,
+              [targetPeer.peerId]: { ...entry, iceState: "connected" },
+            };
+          });
+          void broadcastMediaState();
         }
       };
 
@@ -1424,10 +1490,45 @@ export function DiscussionCallPanel({
     return () => clearInterval(timer);
   }, [hasJoinedParticipant, callActiveTimeMs]);
 
+  useEffect(() => {
+    if (hiddenVideoRef.current) {
+      hiddenVideoRef.current.srcObject = localStream;
+      if (localStream && localStream.getVideoTracks().length > 0) {
+        void hiddenVideoRef.current.play().catch(() => {});
+      }
+    }
+  }, [localStream, minimized]);
+
+  // Keep relayAudioReceiving fresh & decay stale flags after 2s without packets
+  useEffect(() => {
+    const timer = setInterval(() => {
+      const now = Date.now();
+      setRemotePeers((prev) => {
+        let changed = false;
+        const next: Record<string, RemoteMediaEntry> = {};
+        for (const [peerId, entry] of Object.entries(prev)) {
+          if (entry.relayAudioReceiving) {
+            const last = lastRelayAudioAtRef.current.get(peerId) ?? 0;
+            if (now - last >= 2000) {
+              changed = true;
+              next[peerId] = { ...entry, relayAudioReceiving: false };
+              continue;
+            }
+          }
+          next[peerId] = entry;
+        }
+        return changed ? next : prev;
+      });
+    }, 1000);
+    return () => clearInterval(timer);
+  }, []);
+
   // Primary Firestore Cross-Device Call & WebRTC Session Lifecycle
   useEffect(() => {
     mountedRef.current = true;
     terminatedRef.current = false;
+    distinctRemoteUidsSeenRef.current.clear();
+    autoStoppingPrivateCallRef.current = false;
     let active = true;
     let unsubPeers: (() => void) | null = null;
     let unsubSignals: (() => void) | null = null;
@@ -1536,7 +1637,7 @@ export function DiscussionCallPanel({
           ws.send(
             JSON.stringify({
               type: "join",
-              roomId,
+              roomId: sanitizeCallId(roomId),
               peerId: myPeerId,
               uid: currentProfile.uid,
               displayName: currentProfile.displayName,
@@ -1563,8 +1664,22 @@ export function DiscussionCallPanel({
               type?: string;
               fromPeerId?: string;
               data?: string;
+              signal?: {
+                sdp?: RTCSessionDescriptionInit;
+                candidate?: RTCIceCandidateInit;
+              };
             };
-            if (data.type === "relay-audio" && data.fromPeerId && data.data) {
+            if (data.type === "signal" && data.fromPeerId && data.signal) {
+              const fromId = data.fromPeerId;
+              const sig = data.signal;
+              helpersRef.current.enqueuePeerSignal(fromId, () =>
+                helpersRef.current.handleWebRtcSignal(
+                  fromId,
+                  peerUidsRef.current.get(fromId) || "",
+                  sig
+                )
+              );
+            } else if (data.type === "relay-audio" && data.fromPeerId && data.data) {
               helpersRef.current.playRelayedAudioChunk(
                 data.fromPeerId,
                 data.data
@@ -1696,6 +1811,25 @@ export function DiscussionCallPanel({
           const remoteList = peers.filter(
             (p) => p.peerId !== myPeerId && p.uid !== currentProfile.uid
           );
+          for (const p of remoteList) {
+            if (p.uid) {
+              distinctRemoteUidsSeenRef.current.add(p.uid);
+            }
+          }
+
+          // For strictly 2-person private calls, stop as soon as the other user cuts
+          if (
+            roomKindRef.current === "private" &&
+            distinctRemoteUidsSeenRef.current.size === 1 &&
+            remoteList.length === 0 &&
+            !autoStoppingPrivateCallRef.current
+          ) {
+            autoStoppingPrivateCallRef.current = true;
+            helpersRef.current.cleanupCall();
+            onCloseRef.current();
+            return;
+          }
+
           const activeIds = new Set(remoteList.map((p) => p.peerId));
 
           // Close PCs for peers who left the room
@@ -1722,16 +1856,22 @@ export function DiscussionCallPanel({
                 p2pPeers: p.p2pPeers ?? [],
               };
               const lastRelay = lastRelayAudioAtRef.current.get(p.peerId) ?? 0;
+              const pc = pcsRef.current.get(p.peerId);
+              const liveIceState =
+                pc?.iceConnectionState && pc.iceConnectionState !== "new"
+                  ? pc.iceConnectionState
+                  : pc?.connectionState === "connected"
+                    ? "connected"
+                    : (prev[p.peerId]?.iceState ??
+                        pc?.iceConnectionState ??
+                        "new");
               next[p.peerId] = {
                 peer: peerInfo,
                 stream: prev[p.peerId]?.stream ?? null,
                 relayVideoUrl: p.videoOff
                   ? null
                   : (prev[p.peerId]?.relayVideoUrl ?? null),
-                iceState:
-                  prev[p.peerId]?.iceState ??
-                  pcsRef.current.get(p.peerId)?.iceConnectionState ??
-                  "new",
+                iceState: liveIceState,
                 relayAudioReceiving: !p.muted && now - lastRelay < 2000,
               };
             }
@@ -1778,7 +1918,21 @@ export function DiscussionCallPanel({
             void deleteFirestoreCallSignal(roomId, sig.id);
 
             if (sig.kind === "bye") {
+              const wasOnlyTwoPersonPrivate =
+                roomKindRef.current === "private" &&
+                distinctRemoteUidsSeenRef.current.size === 1 &&
+                (!sig.fromUid ||
+                  distinctRemoteUidsSeenRef.current.has(sig.fromUid));
               helpersRef.current.destroyPeerConnection(sig.fromPeerId);
+              if (
+                wasOnlyTwoPersonPrivate &&
+                !autoStoppingPrivateCallRef.current
+              ) {
+                autoStoppingPrivateCallRef.current = true;
+                helpersRef.current.cleanupCall();
+                onCloseRef.current();
+                return;
+              }
               continue;
             }
             try {
@@ -1813,9 +1967,27 @@ export function DiscussionCallPanel({
       });
     }
 
+    const handleGestureUnlock = () => {
+      helpersRef.current.ensurePlaybackContextReady();
+      document.querySelectorAll("audio").forEach((el) => {
+        if (speakerActiveRef.current && !el.muted && el.paused) {
+          void el.play().catch(() => {});
+        }
+      });
+      document.querySelectorAll("video").forEach((v) => {
+        v.muted = true;
+        if (v.srcObject && v.paused) {
+          void v.play().catch(() => {});
+        }
+      });
+    };
+
     const handlePageExit = () => {
       void leaveFirestoreCallRoom(roomId, myPeerId);
     };
+    window.addEventListener("pointerdown", handleGestureUnlock, { passive: true });
+    window.addEventListener("touchstart", handleGestureUnlock, { passive: true });
+    window.addEventListener("keydown", handleGestureUnlock, { passive: true });
     window.addEventListener("pagehide", handlePageExit);
 
     void startCall();
@@ -1823,6 +1995,9 @@ export function DiscussionCallPanel({
     return () => {
       active = false;
       mountedRef.current = false;
+      window.removeEventListener("pointerdown", handleGestureUnlock);
+      window.removeEventListener("touchstart", handleGestureUnlock);
+      window.removeEventListener("keydown", handleGestureUnlock);
       window.removeEventListener("pagehide", handlePageExit);
       if (unsubPeers) unsubPeers();
       if (unsubSignals) unsubSignals();
@@ -1988,8 +2163,15 @@ export function DiscussionCallPanel({
   const unlockRemoteAudio = () => {
     setAudioAutoplayBlocked(false);
     document.querySelectorAll("audio").forEach((el) => {
-      el.muted = false;
-      void el.play().catch(() => {});
+      if (speakerActiveRef.current && !el.muted) {
+        void el.play().catch(() => {});
+      }
+    });
+    document.querySelectorAll("video").forEach((v) => {
+      v.muted = true;
+      if (v.srcObject && v.paused) {
+        void v.play().catch(() => {});
+      }
     });
     ensurePlaybackContextReady();
   };
@@ -2222,6 +2404,14 @@ export function DiscussionCallPanel({
     return (
       <div className="fixed bottom-6 right-4 sm:right-6 z-[95] max-w-sm rounded-2xl bg-neutral-900/95 backdrop-blur-xl border border-neutral-700 shadow-2xl p-2.5 flex items-center justify-between gap-3 cursor-pointer hover:border-white transition-all select-none">
         <video
+          ref={hiddenVideoRef}
+          muted
+          playsInline
+          autoPlay
+          aria-hidden="true"
+          className="sr-only pointer-events-none w-px h-px"
+        />
+        <video
           ref={osPipVideoRef}
           muted
           playsInline
@@ -2331,6 +2521,14 @@ export function DiscussionCallPanel({
 
   return (
     <div className="fixed inset-0 z-[100] w-full h-[100dvh] bg-neutral-950 text-white flex flex-col justify-between overflow-hidden select-none">
+      <video
+        ref={hiddenVideoRef}
+        muted
+        playsInline
+        autoPlay
+        aria-hidden="true"
+        className="sr-only pointer-events-none w-px h-px"
+      />
       <video
         ref={osPipVideoRef}
         muted

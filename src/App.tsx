@@ -60,6 +60,7 @@ import {
   signOutAccount,
   submitEssayForApproval,
   submitModerationAppeal,
+  subscribeCallInviteStatus,
   subscribeDiscussions,
   subscribeFounderNotices,
   subscribeIncomingCallInvites,
@@ -192,6 +193,30 @@ function formatFriendlyAuthError(err: unknown): string {
     return "Too many attempts right now. Please wait a minute and try again.";
   }
   return raw || "Unable to complete authentication.";
+}
+
+function primeAudioPlaybackGesture(): void {
+  try {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext })
+        .webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    if (ctx.state === "suspended") {
+      void ctx.resume().catch(() => {});
+    }
+    const buf = ctx.createBuffer(1, 1, 22050);
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    src.connect(ctx.destination);
+    src.start(0);
+    window.setTimeout(() => {
+      void ctx.close().catch(() => {});
+    }, 150);
+  } catch {
+    // Ignore AudioContext restriction
+  }
 }
 
 export default function App() {
@@ -347,6 +372,10 @@ export default function App() {
   }, []);
   const notifiedCallIdsRef = useRef<Set<string>>(new Set());
   const activeOutgoingInviteIdRef = useRef<string | null>(null);
+  const [activeOutgoingInvite, setActiveOutgoingInvite] = useState<{
+    inviteId: string;
+    roomId: string;
+  } | null>(null);
   const firestoreInvitesRef = useRef<IncomingCallInvite[]>([]);
   const serverInvitesRef = useRef<IncomingCallInvite[]>([]);
   const [notificationPrefs, setNotificationPrefs] = useState<NotificationPrefs>(
@@ -1108,6 +1137,7 @@ export default function App() {
         const outgoingId = activeOutgoingInviteIdRef.current;
         if (outgoingId) {
           activeOutgoingInviteIdRef.current = null;
+          setActiveOutgoingInvite(null);
           void respondToCallInvite({
             inviteId: outgoingId,
             uid,
@@ -1148,6 +1178,7 @@ export default function App() {
     const callId = `call-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     const inviteId = `inv-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
     activeOutgoingInviteIdRef.current = inviteId;
+    setActiveOutgoingInvite({ inviteId, roomId: call.roomId });
 
     void createCallInvite({
       inviteId,
@@ -1196,6 +1227,7 @@ export default function App() {
 
   const answerIncomingCall = useCallback(
     (inv: IncomingCallInvite) => {
+      primeAudioPlaybackGesture();
       markCallDismissed(inv.callId);
       const isGroupInvite = (inv.targetUids?.length ?? 0) > 1;
       sendCallRespond(inv.roomId, "answer", inv.inviteId, isGroupInvite);
@@ -1389,6 +1421,17 @@ export default function App() {
                   )
               );
               reconcileInvites();
+            } else if (
+              data.type === "call-declined" &&
+              data.roomId &&
+              activeCallRef.current?.roomId === data.roomId &&
+              activeCallRef.current.roomKind === "private" &&
+              (activeCallRef.current.targetUids?.length ?? 0) === 1
+            ) {
+              activeOutgoingInviteIdRef.current = null;
+              setActiveOutgoingInvite(null);
+              setActiveCall(null);
+              setCallMinimized(false);
             }
           } catch {
             // ignore malformed WS frame
@@ -1458,6 +1501,31 @@ export default function App() {
       }
     };
   }, [profile?.uid]);
+
+  // If the other user declines a 1:1 private call via Firestore, stop caller's ringing screen cleanly
+  useEffect(() => {
+    if (
+      !activeOutgoingInvite ||
+      !activeCall ||
+      activeCall.roomId !== activeOutgoingInvite.roomId ||
+      activeCall.roomKind !== "private" ||
+      (activeCall.targetUids?.length ?? 0) !== 1
+    ) {
+      return;
+    }
+    const unsub = subscribeCallInviteStatus(
+      activeOutgoingInvite.inviteId,
+      (status) => {
+        if (status === "declined") {
+          activeOutgoingInviteIdRef.current = null;
+          setActiveOutgoingInvite(null);
+          setActiveCall(null);
+          setCallMinimized(false);
+        }
+      }
+    );
+    return () => unsub();
+  }, [activeOutgoingInvite, activeCall]);
 
   // WhatsApp-style Ringtone & Haptic Vibration Loop while Incoming Call is active
   useEffect(() => {
@@ -2431,6 +2499,8 @@ export default function App() {
             }}
             onClose={() => {
               sendCallRespond(activeCall.roomId, "cancel");
+              activeOutgoingInviteIdRef.current = null;
+              setActiveOutgoingInvite(null);
               setActiveCall(null);
               setCallMinimized(false);
             }}
@@ -2529,6 +2599,7 @@ export default function App() {
               jumpToRoom={jumpToDiscussionRoom}
               activeCall={activeCall}
               onStartCall={(call) => {
+                primeAudioPlaybackGesture();
                 setActiveCall(call);
                 setCallMinimized(false);
                 ringUsersForCall(call);
@@ -2560,6 +2631,7 @@ export default function App() {
               profile={profile}
               activeCall={activeCall}
               onStartCall={(call) => {
+                primeAudioPlaybackGesture();
                 setActiveCall(call);
                 setCallMinimized(false);
                 ringUsersForCall(call);

@@ -2659,7 +2659,8 @@ function sanitizeEditorialUrl(url?: string): string {
   if (!clean) return "";
   if (
     clean.startsWith("https://") ||
-    /^\/api\/(media|discussions)\/files\/[a-zA-Z0-9._-]+$/.test(clean)
+    /^\/api\/(media|discussions)\/files\/[a-zA-Z0-9._-]+$/.test(clean) ||
+    /^\/assets\/[A-Za-z0-9._/-]+$/.test(clean)
   ) {
     return clean;
   }
@@ -2675,9 +2676,6 @@ function sanitizeNoticeImageUrl(url?: string): string {
   ) {
     return raw;
   }
-  if (raw.startsWith("/assets/")) {
-    return raw.slice(0, 500);
-  }
   return sanitizeEditorialUrl(raw);
 }
 
@@ -2689,9 +2687,6 @@ function sanitizeAvatarUrl(url?: string): string {
     /^data:image\/(jpeg|jpg|png|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(raw)
   ) {
     return raw;
-  }
-  if (raw.startsWith("/") && !raw.startsWith("//")) {
-    return raw.slice(0, 500);
   }
   return sanitizeEditorialUrl(raw);
 }
@@ -6149,6 +6144,27 @@ export async function createCallInvite(input: {
     chunks.push(safeTargets.slice(i, i + 100));
   }
 
+  // Best-effort cleanup of caller's expired invites so stale docs never clog query limits
+  void getDocs(
+    query(
+      collection(db, "callInvites"),
+      where("callerUid", "==", input.callerUid),
+      limit(60)
+    )
+  )
+    .then((oldSnap) =>
+      Promise.all(
+        oldSnap.docs.map(async (d) => {
+          const data = d.data() as Record<string, unknown>;
+          const exp = typeof data.expiresAtMs === "number" ? data.expiresAtMs : 0;
+          if (exp > 0 && exp < now - 120_000) {
+            await deleteDoc(d.ref).catch(() => {});
+          }
+        })
+      )
+    )
+    .catch(() => {});
+
   try {
     await Promise.all(
       chunks.map((chunkTargets, idx) => {
@@ -6225,13 +6241,18 @@ export async function cancelCallInvitesForRoom(
     const q = query(
       collection(db, "callInvites"),
       where("callerUid", "==", callerUid),
-      limit(30)
+      limit(100)
     );
     const snap = await getDocs(q);
     const now = Date.now();
     await Promise.all(
       snap.docs.map(async (d) => {
         const data = d.data() as Record<string, unknown>;
+        const exp = typeof data.expiresAtMs === "number" ? data.expiresAtMs : 0;
+        if (exp > 0 && exp < now - 120_000) {
+          await deleteDoc(d.ref).catch(() => {});
+          return;
+        }
         if (
           String(data.roomId ?? "") === safeRoomId &&
           String(data.status ?? "") === "ringing"
@@ -6250,16 +6271,48 @@ export async function cancelCallInvitesForRoom(
   }
 }
 
+export function subscribeCallInviteStatus(
+  inviteId: string,
+  onStatus: (
+    status: "ringing" | "answered" | "declined" | "cancelled" | "ended",
+    respondedByUid?: string
+  ) => void
+): () => void {
+  const safeInviteId = sanitizeCallId(inviteId);
+  return onSnapshot(
+    doc(db, "callInvites", safeInviteId),
+    (snapshot) => {
+      if (!snapshot.exists()) return;
+      const data = snapshot.data() as Record<string, unknown>;
+      const raw = String(data.status ?? "ringing");
+      const status: "ringing" | "answered" | "declined" | "cancelled" | "ended" =
+        raw === "answered" ||
+        raw === "declined" ||
+        raw === "cancelled" ||
+        raw === "ended"
+          ? raw
+          : "ringing";
+      const respondedByUid =
+        typeof data.respondedByUid === "string" && data.respondedByUid
+          ? data.respondedByUid
+          : undefined;
+      onStatus(status, respondedByUid);
+    },
+    () => {
+      // Non-fatal status listener error
+    }
+  );
+}
+
 export function subscribeIncomingCallInvites(
   uid: string,
   onData: (invites: FirestoreCallInvite[]) => void,
   onError?: (err: Error) => void
 ): () => void {
-  const path = "callInvites";
   const q = query(
     collection(db, "callInvites"),
     where("targetUids", "array-contains", uid),
-    limit(25)
+    limit(100)
   );
   return onSnapshot(
     q,
@@ -6367,24 +6420,43 @@ export async function joinFirestoreCallRoom(input: {
   const safePeerId = sanitizeCallId(input.peerId);
   const peersCol = collection(db, "callRooms", safeRoomId, "peers");
 
-  // Clean up any stale peer entries left behind by this same user on previous tabs/reloads
+  const now = Date.now();
+  const signalsCol = collection(db, "callRooms", safeRoomId, "signals");
+
+  // Clean up any stale peer entries & leftover signal docs from prior sessions
   try {
-    const existingSnap = await getDocs(
-      query(peersCol, where("uid", "==", input.uid), limit(20))
-    );
-    await Promise.all(
-      existingSnap.docs.map(async (d) => {
+    const [existingSnap, staleToSnap, staleFromSnap] = await Promise.all([
+      getDocs(query(peersCol, where("uid", "==", input.uid), limit(20))),
+      getDocs(query(signalsCol, where("toUid", "==", input.uid), limit(120))),
+      getDocs(query(signalsCol, where("fromUid", "==", input.uid), limit(120))),
+    ]);
+    await Promise.all([
+      ...existingSnap.docs.map(async (d) => {
         const data = d.data() as Record<string, unknown>;
         if (String(data.uid ?? "") === input.uid && d.id !== safePeerId) {
           await deleteDoc(d.ref).catch(() => {});
         }
-      })
-    );
+      }),
+      ...staleToSnap.docs.map(async (d) => {
+        const data = d.data() as Record<string, unknown>;
+        const createdMs = typeof data.createdAtMs === "number" ? data.createdAtMs : 0;
+        const toPeer = String(data.toPeerId ?? "");
+        if (toPeer !== safePeerId && (createdMs === 0 || createdMs < now - 15_000)) {
+          await deleteDoc(d.ref).catch(() => {});
+        }
+      }),
+      ...staleFromSnap.docs.map(async (d) => {
+        const data = d.data() as Record<string, unknown>;
+        const createdMs = typeof data.createdAtMs === "number" ? data.createdAtMs : 0;
+        const fromPeer = String(data.fromPeerId ?? "");
+        if (fromPeer !== safePeerId && (createdMs === 0 || createdMs < now - 15_000)) {
+          await deleteDoc(d.ref).catch(() => {});
+        }
+      }),
+    ]);
   } catch {
     // Non-fatal cleanup
   }
-
-  const now = Date.now();
   const payload: Record<string, unknown> = {
     id: safePeerId,
     roomId: safeRoomId,
@@ -6609,31 +6681,42 @@ export function subscribeIncomingCallSignals(
   return onSnapshot(
     q,
     (snapshot) => {
-      const items: FirestoreCallSignal[] = snapshot.docs
-        .map((d) => {
-          const data = d.data() as Record<string, unknown>;
-          const rawKind = String(data.kind ?? "candidate");
-          const kind: FirestoreCallSignal["kind"] =
-            rawKind === "offer" ||
-            rawKind === "answer" ||
-            rawKind === "bye"
-              ? rawKind
-              : "candidate";
-          return {
-            id: String(data.id ?? d.id),
-            roomId: String(data.roomId ?? safeRoomId),
-            fromPeerId: String(data.fromPeerId ?? ""),
-            fromUid: String(data.fromUid ?? ""),
-            toPeerId: String(data.toPeerId ?? ""),
-            toUid: String(data.toUid ?? ""),
-            kind,
-            payload: String(data.payload ?? ""),
-            createdAtMs:
-              typeof data.createdAtMs === "number" ? data.createdAtMs : 0,
-          };
-        })
-        .filter((s) => s.toPeerId === safeMyPeerId && s.fromPeerId !== safeMyPeerId)
-        .sort((a, b) => a.createdAtMs - b.createdAtMs);
+      const now = Date.now();
+      const items: FirestoreCallSignal[] = [];
+      for (const d of snapshot.docs) {
+        const data = d.data() as Record<string, unknown>;
+        const rawKind = String(data.kind ?? "candidate");
+        const kind: FirestoreCallSignal["kind"] =
+          rawKind === "offer" ||
+          rawKind === "answer" ||
+          rawKind === "bye"
+            ? rawKind
+            : "candidate";
+        const createdAtMs =
+          typeof data.createdAtMs === "number" ? data.createdAtMs : 0;
+        const toPeerId = String(data.toPeerId ?? "");
+        const fromPeerId = String(data.fromPeerId ?? "");
+        const isStale = createdAtMs > 0 && now - createdAtMs > 45_000;
+        if (toPeerId !== safeMyPeerId || isStale) {
+          if (isStale || (toPeerId !== safeMyPeerId && (createdAtMs === 0 || now - createdAtMs > 15_000))) {
+            void deleteDoc(d.ref).catch(() => {});
+          }
+          continue;
+        }
+        if (fromPeerId === safeMyPeerId) continue;
+        items.push({
+          id: String(data.id ?? d.id),
+          roomId: String(data.roomId ?? safeRoomId),
+          fromPeerId,
+          fromUid: String(data.fromUid ?? ""),
+          toPeerId,
+          toUid: String(data.toUid ?? ""),
+          kind,
+          payload: String(data.payload ?? ""),
+          createdAtMs,
+        });
+      }
+      items.sort((a, b) => a.createdAtMs - b.createdAtMs);
       onSignals(items);
     },
     (error) => {
