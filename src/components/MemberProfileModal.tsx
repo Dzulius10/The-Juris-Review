@@ -11,10 +11,8 @@ import {
   Lock,
   Mail,
   MessageSquare,
-  Phone,
   Settings,
   UserCheck,
-  Video,
   X,
 } from "lucide-react";
 import { AccountRole } from "../types/journal";
@@ -46,8 +44,6 @@ interface MemberProfileModalProps {
   uploadingAvatar?: boolean;
   onClose: () => void;
   onMessagePrivately?: (member: InspectableMemberProfile) => void;
-  onStartVoiceCall?: (member: InspectableMemberProfile) => void;
-  onStartVideoCall?: (member: InspectableMemberProfile) => void;
   onChangeOwnAvatar?: () => void;
   onOpenAccountSettings?: () => void;
   onSaveSelfTags?: (username: string, roleTag: string) => void;
@@ -65,8 +61,6 @@ export function MemberProfileModal({
   uploadingAvatar = false,
   onClose,
   onMessagePrivately,
-  onStartVoiceCall,
-  onStartVideoCall,
   onChangeOwnAvatar,
   onOpenAccountSettings,
   onSaveSelfTags,
@@ -243,55 +237,21 @@ export function MemberProfileModal({
               </p>
             )}
 
-            {/* 3 WhatsApp Rounded Action Tiles */}
+            {/* Direct Private Message CTA */}
             {!isSelf ? (
-              <div className="grid grid-cols-3 gap-3 w-full max-w-xs mt-5">
+              <div className="w-full max-w-xs mt-5">
                 <button
                   type="button"
                   disabled={startingChat || isBlocked || !onMessagePrivately}
                   onClick={() => onMessagePrivately?.(member)}
-                  className="flex flex-col items-center justify-center gap-1.5 py-3 px-2 rounded-2xl bg-neutral-900/90 border border-neutral-800 hover:border-neutral-600 text-white disabled:opacity-40 cursor-pointer transition-colors"
+                  className="w-full min-h-[44px] flex items-center justify-center gap-2 py-2.5 px-4 rounded-full bg-white text-black hover:bg-neutral-200 text-xs font-semibold disabled:opacity-40 cursor-pointer transition-colors"
                 >
                   {startingChat ? (
-                    <Loader2 className="w-5 h-5 animate-spin" />
+                    <Loader2 className="w-4 h-4 animate-spin" />
                   ) : (
-                    <MessageSquare className="w-5 h-5" />
+                    <MessageSquare className="w-4 h-4" />
                   )}
-                  <span className="text-[11px] font-medium text-neutral-200">
-                    Message
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  disabled={startingChat || isBlocked || !(onStartVoiceCall || onMessagePrivately)}
-                  onClick={() =>
-                    onStartVoiceCall
-                      ? onStartVoiceCall(member)
-                      : onMessagePrivately?.(member)
-                  }
-                  className="flex flex-col items-center justify-center gap-1.5 py-3 px-2 rounded-2xl bg-neutral-900/90 border border-neutral-800 hover:border-neutral-600 text-white disabled:opacity-40 cursor-pointer transition-colors"
-                >
-                  <Phone className="w-5 h-5" />
-                  <span className="text-[11px] font-medium text-neutral-200">
-                    Voice
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  disabled={startingChat || isBlocked || !(onStartVideoCall || onMessagePrivately)}
-                  onClick={() =>
-                    onStartVideoCall
-                      ? onStartVideoCall(member)
-                      : onMessagePrivately?.(member)
-                  }
-                  className="flex flex-col items-center justify-center gap-1.5 py-3 px-2 rounded-2xl bg-neutral-900/90 border border-neutral-800 hover:border-neutral-600 text-white disabled:opacity-40 cursor-pointer transition-colors"
-                >
-                  <Video className="w-5 h-5" />
-                  <span className="text-[11px] font-medium text-neutral-200">
-                    Video
-                  </span>
+                  <span>{startingChat ? "Opening Chat..." : "Send Private Message"}</span>
                 </button>
               </div>
             ) : (
@@ -387,7 +347,7 @@ export function MemberProfileModal({
             <div className="min-w-0">
               <p className="text-sm font-medium text-white">Encryption</p>
               <p className="text-xs text-neutral-400 mt-0.5 leading-relaxed">
-                Messages and calls are protected under The Juris Review verified chamber network.
+                Messages are protected under The Juris Review verified chamber network.
               </p>
             </div>
           </div>

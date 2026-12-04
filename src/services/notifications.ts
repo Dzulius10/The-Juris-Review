@@ -149,17 +149,9 @@ async function dispatchSystemNotification(payload: {
   title: string;
   body: string;
   tag: string;
-  renotify?: boolean;
-  requireInteraction?: boolean;
-  vibrate?: number[];
-  actions?: Array<{ action: string; title: string }>;
   targetTab?: string;
   targetArticleId?: string;
   targetThreadId?: string;
-  targetRoomId?: string;
-  targetRoomKind?: string;
-  targetRoomTitle?: string;
-  targetCallMode?: string;
 }): Promise<boolean> {
   if (
     typeof window === "undefined" ||
@@ -182,17 +174,9 @@ async function dispatchSystemNotification(payload: {
           title: payload.title,
           body: payload.body,
           tag: payload.tag,
-          renotify: Boolean(payload.renotify),
-          requireInteraction: Boolean(payload.requireInteraction),
-          vibrate: payload.vibrate,
-          actions: payload.actions,
           targetTab: payload.targetTab,
           targetArticleId: payload.targetArticleId,
           targetThreadId: payload.targetThreadId,
-          targetRoomId: payload.targetRoomId,
-          targetRoomKind: payload.targetRoomKind,
-          targetRoomTitle: payload.targetRoomTitle,
-          targetCallMode: payload.targetCallMode,
         });
         return true;
       }
@@ -206,7 +190,6 @@ async function dispatchSystemNotification(payload: {
       body: payload.body,
       icon: "/pwa-192x192.png",
       tag: payload.tag,
-      requireInteraction: Boolean(payload.requireInteraction),
     });
     notif.onclick = () => {
       window.focus();
@@ -216,10 +199,6 @@ async function dispatchSystemNotification(payload: {
             targetTab: payload.targetTab,
             targetArticleId: payload.targetArticleId,
             targetThreadId: payload.targetThreadId,
-            targetRoomId: payload.targetRoomId,
-            targetRoomKind: payload.targetRoomKind,
-            targetRoomTitle: payload.targetRoomTitle,
-            targetCallMode: payload.targetCallMode,
           },
         })
       );
@@ -229,43 +208,6 @@ async function dispatchSystemNotification(payload: {
   } catch {
     return false;
   }
-}
-
-export function triggerIncomingCallSystemNotification(invite: {
-  callId: string;
-  roomId: string;
-  roomKind: "private" | "public" | "chamber";
-  roomTitle: string;
-  mode: "audio" | "video";
-  callerName: string;
-}): void {
-  if (!cachedPrefs.discussionAlertsEnabled) return;
-  const shouldDesktop =
-    cachedPrefs.desktopEnabled &&
-    getBrowserNotificationPermission() === "granted";
-  if (!shouldDesktop) return;
-  const label = invite.mode === "video" ? "WhatsApp-style Video Call" : "Voice Call";
-  const body =
-    invite.roomTitle && invite.roomTitle !== invite.callerName
-      ? `Incoming ${label} · ${invite.roomTitle}`
-      : `Incoming ${label}`;
-  void dispatchSystemNotification({
-    title: `${invite.callerName} is calling`,
-    body,
-    tag: `tjr-call-${invite.roomId}`,
-    renotify: true,
-    requireInteraction: true,
-    vibrate: [350, 150, 350, 150, 350],
-    actions: [
-      { action: "answer", title: "Answer" },
-      { action: "decline", title: "Decline" },
-    ],
-    targetTab: "discussions",
-    targetRoomId: invite.roomId,
-    targetRoomKind: invite.roomKind,
-    targetRoomTitle: invite.roomTitle,
-    targetCallMode: invite.mode,
-  });
 }
 
 export interface PushNotificationInput {

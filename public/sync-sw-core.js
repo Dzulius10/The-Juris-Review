@@ -495,14 +495,6 @@ self.addEventListener("message", (event) => {
           typeof data.targetArticleId === "string" ? data.targetArticleId : "";
         const targetThreadId =
           typeof data.targetThreadId === "string" ? data.targetThreadId : "";
-        const targetRoomId =
-          typeof data.targetRoomId === "string" ? data.targetRoomId : "";
-        const targetRoomKind =
-          typeof data.targetRoomKind === "string" ? data.targetRoomKind : "";
-        const targetRoomTitle =
-          typeof data.targetRoomTitle === "string" ? data.targetRoomTitle : "";
-        const targetCallMode =
-          typeof data.targetCallMode === "string" ? data.targetCallMode : "";
         const targetUrl =
           typeof data.url === "string" && data.url
             ? data.url
@@ -520,18 +512,10 @@ self.addEventListener("message", (event) => {
             typeof data.tag === "string" && data.tag
               ? data.tag
               : `tjr-notif-${Date.now()}`,
-          renotify: Boolean(data.renotify),
-          requireInteraction: Boolean(data.requireInteraction),
-          ...(Array.isArray(data.vibrate) ? { vibrate: data.vibrate } : {}),
-          ...(Array.isArray(data.actions) ? { actions: data.actions } : {}),
           data: {
             targetTab,
             targetArticleId,
             targetThreadId,
-            targetRoomId,
-            targetRoomKind,
-            targetRoomTitle,
-            targetCallMode,
             url: targetUrl,
           },
         };
@@ -560,7 +544,6 @@ self.addEventListener("message", (event) => {
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
   const notifData = (event.notification && event.notification.data) || {};
-  const action = event.action || "";
   const targetTab =
     typeof notifData.targetTab === "string" ? notifData.targetTab : "issue";
   const targetArticleId =
@@ -571,14 +554,6 @@ self.addEventListener("notificationclick", (event) => {
     typeof notifData.targetThreadId === "string"
       ? notifData.targetThreadId
       : "";
-  const targetRoomId =
-    typeof notifData.targetRoomId === "string" ? notifData.targetRoomId : "";
-  const targetRoomKind =
-    typeof notifData.targetRoomKind === "string" ? notifData.targetRoomKind : "";
-  const targetRoomTitle =
-    typeof notifData.targetRoomTitle === "string" ? notifData.targetRoomTitle : "";
-  const targetCallMode =
-    typeof notifData.targetCallMode === "string" ? notifData.targetCallMode : "";
   const targetUrl =
     typeof notifData.url === "string" && notifData.url ? notifData.url : "/";
 
@@ -590,14 +565,9 @@ self.addEventListener("notificationclick", (event) => {
         if (primary) {
           primary.postMessage({
             type: "TJR_NOTIFICATION_NAVIGATE",
-            action,
             targetTab,
             targetArticleId,
             targetThreadId,
-            targetRoomId,
-            targetRoomKind,
-            targetRoomTitle,
-            targetCallMode,
           });
           if (typeof primary.focus === "function") {
             return primary.focus();

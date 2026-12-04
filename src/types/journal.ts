@@ -257,19 +257,6 @@ export interface DiscussionAttachmentEssayMeta {
   column?: string;
 }
 
-export interface DiscussionAttachmentScheduledCallMeta {
-  callId: string;
-  title: string;
-  description?: string;
-  mode: "audio" | "video";
-  startsAtMs: number;
-  endsAtMs: number;
-  dateLabel: string;
-  timeRangeLabel: string;
-  organizerUid: string;
-  organizerName: string;
-}
-
 export interface DiscussionAttachmentPollMeta {
   id: string;
   question: string;
@@ -301,7 +288,6 @@ export interface DiscussionAttachment {
     | "audio"
     | "file"
     | "sticker"
-    | "call"
     | "essay"
     | "quote"
     | "poll"
@@ -311,7 +297,6 @@ export interface DiscussionAttachment {
   waveform?: number[];
   viewOnce?: boolean;
   essayMeta?: DiscussionAttachmentEssayMeta;
-  scheduledCallMeta?: DiscussionAttachmentScheduledCallMeta;
   pollMeta?: DiscussionAttachmentPollMeta;
   contactMeta?: DiscussionAttachmentContactMeta;
 }

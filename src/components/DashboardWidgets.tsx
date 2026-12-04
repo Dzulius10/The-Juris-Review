@@ -59,9 +59,9 @@ const WIDGETS_EXPANDED_STORAGE_KEY = "tjr_widgets_expanded_v1";
 
 function readWidgetsExpanded(): boolean {
   try {
-    return localStorage.getItem(WIDGETS_EXPANDED_STORAGE_KEY) === "true";
+    return localStorage.getItem(WIDGETS_EXPANDED_STORAGE_KEY) !== "false";
   } catch {
-    return false;
+    return true;
   }
 }
 
@@ -144,6 +144,18 @@ export function DashboardWidgets({
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
+          {!expanded && (
+            <button
+              type="button"
+              onClick={() =>
+                onOpenSummarizer ? onOpenSummarizer() : onSelectTab("ask")
+              }
+              className="hidden sm:inline-flex min-h-[34px] px-3 py-1 rounded-full border border-neutral-800 bg-black text-neutral-300 hover:border-white hover:text-white text-[11px] font-medium items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0"
+            >
+              <Sparkles className="w-3 h-3" />
+              <span>Summarize AI</span>
+            </button>
+          )}
           {expanded && (
             <button
               type="button"
@@ -171,7 +183,7 @@ export function DashboardWidgets({
             aria-expanded={expanded}
             className="min-h-[34px] px-3 py-1 rounded-full border border-neutral-800 bg-black text-neutral-200 hover:border-white hover:text-white text-[11px] font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0"
           >
-            <span>{expanded ? "Hide Study Tools" : "Study Tools"}</span>
+            <span>{expanded ? "Collapse" : "Open Study Tools"}</span>
           </button>
         </div>
       </div>

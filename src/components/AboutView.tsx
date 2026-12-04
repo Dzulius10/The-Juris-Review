@@ -6,8 +6,8 @@ import {
   Crown,
   FilePlus2,
   Layers,
+  MessageSquare,
   MessageSquareText,
-  PhoneCall,
   Radio,
   Scale,
   ShieldCheck,
@@ -117,16 +117,16 @@ export function AboutView({
     {
       id: "discussions",
       eyebrow: "05 · Community & Chambers",
-      title: "Discussions, Chambers & Encrypted Audio/Video Calls",
+      title: "Discussions, Private Messaging & Chambers",
       description:
-        "Debate live legal questions in public rooms, message peers privately 1-on-1 or in groups, collaborate inside verified Members & Founders Chambers, and start encrypted calls.",
+        "Debate live legal questions in public rooms, message peers privately 1-on-1 or in groups, and collaborate inside verified Members & Founders Chambers.",
       highlights: [
         "Real-time text, voice notes, documents, polls, pinned notices & reactions",
         "Dedicated Members & Founders Chamber rooms for verified contributors",
-        "Encrypted voice and video calls with live screen/camera & invite ringing",
+        "Quick search, essay sharing, and citation highlights inside every thread",
       ],
       actionLabel: "Open Discussions",
-      icon: PhoneCall,
+      icon: MessageSquare,
       onTrigger: () => onSelectTab("discussions"),
     },
     {
@@ -174,7 +174,7 @@ export function AboutView({
       title: "Reader",
       badge: "Open Access",
       detail:
-        "Read all published essays, highlight passages, save bookmarks and margin notes, study flashcards, use Ask AI, join public Discussions, and place calls.",
+        "Read all published essays, highlight passages, save bookmarks and margin notes, study flashcards, use Ask AI, and join public Discussions.",
     },
     {
       title: "Member",
@@ -234,9 +234,9 @@ export function AboutView({
           The Juris Review is an open legal review and collaborative study
           workspace designed for law students, Bar candidates, researchers, and
           curious citizens. It brings together long-form legal commentary,
-          AI-assisted case analysis, personal study tools, and live encrypted
-          peer rooms so you can read, question, and debate the law from any
-          device.
+          AI-assisted case analysis, personal study tools, and live peer
+          discussion rooms so you can read, question, and debate the law from
+          any device.
         </p>
 
         <div className="pt-2 flex flex-wrap items-center gap-2.5">

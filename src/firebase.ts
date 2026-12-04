@@ -19,7 +19,7 @@ import {
   getDoc,
   getDocFromServer,
   getDocs,
-  getFirestore,
+  initializeFirestore,
   increment,
   limit,
   onSnapshot,
@@ -28,6 +28,7 @@ import {
   runTransaction,
   serverTimestamp,
   setDoc,
+  setLogLevel,
   Timestamp,
   updateDoc,
   where,
@@ -46,7 +47,6 @@ import {
   DiscussionAttachmentContactMeta,
   DiscussionAttachmentEssayMeta,
   DiscussionAttachmentPollMeta,
-  DiscussionAttachmentScheduledCallMeta,
   DiscussionCategory,
   DiscussionMessage,
   DiscussionPinnedMessage,
@@ -145,7 +145,18 @@ export async function verifyUserRoleAccess(
 }
 
 const app = initializeApp(firebaseConfig);
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+export const db = initializeFirestore(
+  app,
+  {
+    experimentalForceLongPolling: true,
+    experimentalLongPollingOptions: {
+      timeoutSeconds: 15,
+    },
+    ignoreUndefinedProperties: true,
+  },
+  firebaseConfig.firestoreDatabaseId
+);
+setLogLevel("error");
 export const auth = getAuth(app);
 
 export enum OperationType {
@@ -1570,7 +1581,7 @@ function parseRoomMessageDoc(
   const rawAttachments = Array.isArray(data.attachments)
     ? (data.attachments as Array<Record<string, unknown>>)
         .slice(0, 4)
-        .map((att, idx) => {
+        .map((att, idx): DiscussionAttachment | null => {
           const attId = String(att.id ?? `att-${idx}`).slice(0, 80);
           const attMime = String(att.mimeType ?? "application/octet-stream").slice(0, 120);
           const attUrl = String(att.url ?? "").slice(0, 400);
@@ -1580,6 +1591,18 @@ function parseRoomMessageDoc(
             attUrl.startsWith("https://") ||
             attUrl.startsWith("data:") ||
             attUrl.startsWith("blob:");
+          if (
+            att.kind === "call" ||
+            attId.startsWith("call-") ||
+            attMime === "call/audio" ||
+            attMime === "call/video" ||
+            attMime === "call/scheduled-audio" ||
+            attMime === "call/scheduled-video" ||
+            attUrl.startsWith("call://") ||
+            Boolean(att.scheduledCallMeta)
+          ) {
+            return null;
+          }
           let resolvedKind: DiscussionAttachment["kind"] = "file";
           if (
             att.kind === "essay" ||
@@ -1603,17 +1626,6 @@ function parseRoomMessageDoc(
             Boolean(att.contactMeta)
           ) {
             resolvedKind = "contact";
-          } else if (
-            att.kind === "call" ||
-            attId.startsWith("call-") ||
-            attMime === "call/audio" ||
-            attMime === "call/video" ||
-            attMime === "call/scheduled-audio" ||
-            attMime === "call/scheduled-video" ||
-            attUrl.startsWith("call://") ||
-            Boolean(att.scheduledCallMeta)
-          ) {
-            resolvedKind = "call";
           } else if (
             att.kind === "sticker" ||
             attId.startsWith("stk-") ||
@@ -1658,33 +1670,6 @@ function parseRoomMessageDoc(
                 ...(typeof em.column === "string" && em.column.trim()
                   ? { column: em.column.trim().slice(0, 60) }
                   : {}),
-              };
-            }
-          }
-
-          let scheduledCallMeta: DiscussionAttachmentScheduledCallMeta | undefined;
-          if (att.scheduledCallMeta && typeof att.scheduledCallMeta === "object") {
-            const sc = att.scheduledCallMeta as Record<string, unknown>;
-            if (typeof sc.callId === "string" && sc.callId.trim()) {
-              scheduledCallMeta = {
-                callId: sc.callId.slice(0, 100),
-                title: String(sc.title ?? att.name ?? "Scheduled Call").slice(0, 120),
-                ...(typeof sc.description === "string" && sc.description.trim()
-                  ? { description: sc.description.trim().slice(0, 300) }
-                  : {}),
-                mode: sc.mode === "video" ? "video" : "audio",
-                startsAtMs:
-                  typeof sc.startsAtMs === "number" && Number.isFinite(sc.startsAtMs)
-                    ? sc.startsAtMs
-                    : Date.now(),
-                endsAtMs:
-                  typeof sc.endsAtMs === "number" && Number.isFinite(sc.endsAtMs)
-                    ? sc.endsAtMs
-                    : Date.now() + 1_800_000,
-                dateLabel: String(sc.dateLabel ?? "Today").slice(0, 60),
-                timeRangeLabel: String(sc.timeRangeLabel ?? "").slice(0, 60),
-                organizerUid: String(sc.organizerUid ?? "").slice(0, 128),
-                organizerName: String(sc.organizerName ?? "Member").slice(0, 80),
               };
             }
           }
@@ -1742,7 +1727,7 @@ function parseRoomMessageDoc(
             }
           }
 
-          return {
+          const parsedAtt: DiscussionAttachment = {
             id: attId,
             name: String(att.name ?? "Attachment").slice(0, 180),
             mimeType: attMime,
@@ -1761,12 +1746,12 @@ function parseRoomMessageDoc(
               : {}),
             ...(att.viewOnce === true ? { viewOnce: true } : {}),
             ...(essayMeta ? { essayMeta } : {}),
-            ...(scheduledCallMeta ? { scheduledCallMeta } : {}),
             ...(pollMeta ? { pollMeta } : {}),
             ...(contactMeta ? { contactMeta } : {}),
           };
+          return parsedAtt;
         })
-        .filter((att) => Boolean(att.url))
+        .filter((att): att is DiscussionAttachment => Boolean(att && att.url))
     : undefined;
 
   let replyTo: DiscussionReplyPreview | undefined;
@@ -1913,24 +1898,6 @@ function sanitizeAttachmentsForFirestore(attachments?: DiscussionAttachment[]) {
             },
           }
         : {}),
-      ...(att.scheduledCallMeta
-        ? {
-            scheduledCallMeta: {
-              callId: String(att.scheduledCallMeta.callId || "").slice(0, 100),
-              title: String(att.scheduledCallMeta.title || att.name || "Scheduled Call").slice(0, 120),
-              ...(att.scheduledCallMeta.description?.trim()
-                ? { description: String(att.scheduledCallMeta.description).trim().slice(0, 300) }
-                : {}),
-              mode: att.scheduledCallMeta.mode === "video" ? "video" : "audio",
-              startsAtMs: Number(att.scheduledCallMeta.startsAtMs) || Date.now(),
-              endsAtMs: Number(att.scheduledCallMeta.endsAtMs) || Date.now() + 1_800_000,
-              dateLabel: String(att.scheduledCallMeta.dateLabel || "Today").slice(0, 60),
-              timeRangeLabel: String(att.scheduledCallMeta.timeRangeLabel || "").slice(0, 60),
-              organizerUid: String(att.scheduledCallMeta.organizerUid || "").slice(0, 128),
-              organizerName: String(att.scheduledCallMeta.organizerName || "Member").slice(0, 80),
-            },
-          }
-        : {}),
       ...(att.pollMeta
         ? {
             pollMeta: {
@@ -1986,11 +1953,6 @@ function formatAttachmentPreviewLabel(
   }
   if (firstKind === "contact") {
     return `[Contact · ${first?.contactMeta?.displayName || first?.name || "Member"}]`;
-  }
-  if (firstKind === "call") {
-    return first?.scheduledCallMeta
-      ? `[Scheduled ${first.scheduledCallMeta.mode === "video" ? "Video" : "Voice"} Call · ${first.scheduledCallMeta.title}]`
-      : `[${first?.name || "Call"}]`;
   }
   if (firstKind === "sticker") {
     return `[Sticker · ${first?.name || "Legal Sticker"}]`;
@@ -6054,676 +6016,7 @@ registerSyncRuntimeHandlers({
   getCurrentUid: () => auth.currentUser?.uid ?? null,
 });
 
-// -----------------------------------------------------------------------------
-// Cross-Device Call Invites & Live WebRTC Signaling (Firestore-backed)
-// -----------------------------------------------------------------------------
 
-export interface FirestoreCallInvite {
-  id: string;
-  callId: string;
-  roomId: string;
-  roomKind: "public" | "private" | "chamber";
-  roomTitle: string;
-  mode: "audio" | "video";
-  callerUid: string;
-  callerName: string;
-  callerAvatarUrl?: string;
-  targetUids: string[];
-  status: "ringing" | "answered" | "declined" | "cancelled" | "ended";
-  respondedByUid?: string;
-  createdAtMs: number;
-  expiresAtMs: number;
-}
-
-export interface FirestoreCallPeer {
-  id: string;
-  roomId: string;
-  peerId: string;
-  uid: string;
-  displayName: string;
-  track: string;
-  country: string;
-  avatarUrl?: string;
-  mode: "audio" | "video";
-  muted: boolean;
-  videoOff: boolean;
-  p2pPeers?: string[];
-  joinedAtMs: number;
-  lastSeenAtMs: number;
-}
-
-export interface FirestoreCallSignal {
-  id: string;
-  roomId: string;
-  fromPeerId: string;
-  fromUid: string;
-  toPeerId: string;
-  toUid: string;
-  kind: "offer" | "answer" | "candidate" | "bye";
-  payload: string;
-  createdAtMs: number;
-}
-
-export function sanitizeCallId(value: string): string {
-  const cleaned = (value || "").replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 128);
-  return cleaned || `call_${Date.now()}`;
-}
-
-export async function createCallInvite(input: {
-  inviteId?: string;
-  callId: string;
-  roomId: string;
-  roomKind: "public" | "private" | "chamber";
-  roomTitle: string;
-  mode: "audio" | "video";
-  callerUid: string;
-  callerName: string;
-  callerAvatarUrl?: string;
-  targetUids: string[];
-}): Promise<string> {
-  const safeTargets = Array.from(
-    new Set(
-      input.targetUids
-        .map((u) => sanitizeCallId(u))
-        .filter((u) => u && u !== input.callerUid)
-    )
-  );
-  if (safeTargets.length === 0 || !auth.currentUser) {
-    return "";
-  }
-  const safeInviteId = sanitizeCallId(
-    input.inviteId || `inv-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
-  );
-  const safeCallId = sanitizeCallId(input.callId);
-  const safeRoomId = sanitizeCallId(input.roomId);
-  const now = Date.now();
-  const callerAv = sanitizeAvatarUrl(input.callerAvatarUrl);
-
-  const chunks: string[][] = [];
-  for (let i = 0; i < safeTargets.length; i += 100) {
-    chunks.push(safeTargets.slice(i, i + 100));
-  }
-
-  // Best-effort cleanup of caller's expired invites so stale docs never clog query limits
-  void getDocs(
-    query(
-      collection(db, "callInvites"),
-      where("callerUid", "==", input.callerUid),
-      limit(60)
-    )
-  )
-    .then((oldSnap) =>
-      Promise.all(
-        oldSnap.docs.map(async (d) => {
-          const data = d.data() as Record<string, unknown>;
-          const exp = typeof data.expiresAtMs === "number" ? data.expiresAtMs : 0;
-          if (exp > 0 && exp < now - 120_000) {
-            await deleteDoc(d.ref).catch(() => {});
-          }
-        })
-      )
-    )
-    .catch(() => {});
-
-  try {
-    await Promise.all(
-      chunks.map((chunkTargets, idx) => {
-        const chunkInviteId =
-          idx === 0 ? safeInviteId : sanitizeCallId(`${safeInviteId}_c${idx}`);
-        const payload: Record<string, unknown> = {
-          id: chunkInviteId,
-          callId: safeCallId,
-          roomId: safeRoomId,
-          roomKind: input.roomKind,
-          roomTitle: clampString(input.roomTitle, "The Juris Review Call", 160),
-          mode: input.mode === "video" ? "video" : "audio",
-          callerUid: input.callerUid,
-          callerName: clampString(input.callerName, "Member", 80),
-          targetUids: chunkTargets,
-          status: "ringing",
-          createdAtMs: now,
-          expiresAtMs: now + 60_000,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        };
-        if (callerAv) {
-          payload.callerAvatarUrl = callerAv;
-        }
-        return setDoc(doc(db, "callInvites", chunkInviteId), payload);
-      })
-    );
-    return safeInviteId;
-  } catch (err) {
-    handleFirestoreError(err, OperationType.CREATE, `callInvites/${safeInviteId}`);
-    return "";
-  }
-}
-
-export async function respondToCallInvite(input: {
-  inviteId: string;
-  uid: string;
-  status: "answered" | "declined" | "cancelled" | "ended";
-}): Promise<void> {
-  const safeInviteId = sanitizeCallId(input.inviteId);
-  const ref = doc(db, "callInvites", safeInviteId);
-  try {
-    const snap = await getDoc(ref);
-    if (!snap.exists()) return;
-    const data = snap.data() as Record<string, unknown>;
-    const currentStatus = String(data.status ?? "");
-    const callerUid = String(data.callerUid ?? "");
-    if (callerUid === input.uid) {
-      if (currentStatus === "ended" || currentStatus === "cancelled") return;
-      await updateDoc(ref, {
-        status: input.status === "ended" ? "ended" : "cancelled",
-        respondedByUid: input.uid,
-        updatedAt: serverTimestamp(),
-      });
-      return;
-    }
-    if (currentStatus !== "ringing") return;
-    await updateDoc(ref, {
-      status: input.status === "declined" ? "declined" : "answered",
-      respondedByUid: input.uid,
-      updatedAt: serverTimestamp(),
-    });
-  } catch {
-    // Non-fatal if invite already transitioned or expired
-  }
-}
-
-export async function cancelCallInvitesForRoom(
-  roomId: string,
-  callerUid: string
-): Promise<void> {
-  const safeRoomId = sanitizeCallId(roomId);
-  try {
-    const q = query(
-      collection(db, "callInvites"),
-      where("callerUid", "==", callerUid),
-      limit(100)
-    );
-    const snap = await getDocs(q);
-    const now = Date.now();
-    await Promise.all(
-      snap.docs.map(async (d) => {
-        const data = d.data() as Record<string, unknown>;
-        const exp = typeof data.expiresAtMs === "number" ? data.expiresAtMs : 0;
-        if (exp > 0 && exp < now - 120_000) {
-          await deleteDoc(d.ref).catch(() => {});
-          return;
-        }
-        if (
-          String(data.roomId ?? "") === safeRoomId &&
-          String(data.status ?? "") === "ringing"
-        ) {
-          await updateDoc(d.ref, {
-            status: "cancelled",
-            respondedByUid: callerUid,
-            expiresAtMs: now,
-            updatedAt: serverTimestamp(),
-          }).catch(() => {});
-        }
-      })
-    );
-  } catch {
-    // Best-effort cleanup
-  }
-}
-
-export function subscribeCallInviteStatus(
-  inviteId: string,
-  onStatus: (
-    status: "ringing" | "answered" | "declined" | "cancelled" | "ended",
-    respondedByUid?: string
-  ) => void
-): () => void {
-  const safeInviteId = sanitizeCallId(inviteId);
-  return onSnapshot(
-    doc(db, "callInvites", safeInviteId),
-    (snapshot) => {
-      if (!snapshot.exists()) return;
-      const data = snapshot.data() as Record<string, unknown>;
-      const raw = String(data.status ?? "ringing");
-      const status: "ringing" | "answered" | "declined" | "cancelled" | "ended" =
-        raw === "answered" ||
-        raw === "declined" ||
-        raw === "cancelled" ||
-        raw === "ended"
-          ? raw
-          : "ringing";
-      const respondedByUid =
-        typeof data.respondedByUid === "string" && data.respondedByUid
-          ? data.respondedByUid
-          : undefined;
-      onStatus(status, respondedByUid);
-    },
-    () => {
-      // Non-fatal status listener error
-    }
-  );
-}
-
-export function subscribeIncomingCallInvites(
-  uid: string,
-  onData: (invites: FirestoreCallInvite[]) => void,
-  onError?: (err: Error) => void
-): () => void {
-  const q = query(
-    collection(db, "callInvites"),
-    where("targetUids", "array-contains", uid),
-    limit(100)
-  );
-  return onSnapshot(
-    q,
-    (snapshot) => {
-      const now = Date.now();
-      const invites: FirestoreCallInvite[] = snapshot.docs
-        .map((d): FirestoreCallInvite => {
-          const data = d.data() as Record<string, unknown>;
-          const roomKind: FirestoreCallInvite["roomKind"] =
-            data.roomKind === "private" || data.roomKind === "chamber"
-              ? data.roomKind
-              : "public";
-          const mode: FirestoreCallInvite["mode"] =
-            data.mode === "video" ? "video" : "audio";
-          const status: FirestoreCallInvite["status"] =
-            data.status === "answered" ||
-            data.status === "declined" ||
-            data.status === "cancelled" ||
-            data.status === "ended"
-              ? data.status
-              : "ringing";
-          return {
-            id: String(data.id ?? d.id),
-            callId: String(data.callId ?? d.id),
-            roomId: String(data.roomId ?? ""),
-            roomKind,
-            roomTitle: String(data.roomTitle ?? "The Juris Review Call"),
-            mode,
-            callerUid: String(data.callerUid ?? ""),
-            callerName: String(data.callerName ?? "Member"),
-            ...(typeof data.callerAvatarUrl === "string" && data.callerAvatarUrl
-              ? { callerAvatarUrl: data.callerAvatarUrl }
-              : {}),
-            targetUids: Array.isArray(data.targetUids)
-              ? (data.targetUids as unknown[]).filter(
-                  (u): u is string => typeof u === "string"
-                )
-              : [],
-            status,
-            ...(typeof data.respondedByUid === "string" && data.respondedByUid
-              ? { respondedByUid: data.respondedByUid }
-              : {}),
-            createdAtMs:
-              typeof data.createdAtMs === "number" ? data.createdAtMs : 0,
-            expiresAtMs:
-              typeof data.expiresAtMs === "number" ? data.expiresAtMs : 0,
-          };
-        })
-        .filter(
-          (inv) =>
-            inv.status === "ringing" &&
-            inv.callerUid !== uid &&
-            inv.roomId.length > 0 &&
-            inv.expiresAtMs > now - 45_000
-        )
-        .sort((a, b) => b.createdAtMs - a.createdAtMs);
-      onData(invites);
-    },
-    (error) => {
-      if (onError) onError(error);
-    }
-  );
-}
-
-export async function ensureFirestoreCallRoom(
-  roomId: string,
-  uid: string
-): Promise<string> {
-  const safeRoomId = sanitizeCallId(roomId);
-  const ref = doc(db, "callRooms", safeRoomId);
-  const snap = await getDoc(ref);
-  if (!snap.exists()) {
-    try {
-      await setDoc(ref, {
-        id: safeRoomId,
-        roomId: safeRoomId,
-        createdByUid: uid,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    } catch {
-      // Check if created concurrently by another peer
-      const recheck = await getDoc(ref).catch(() => null);
-      if (!recheck || !recheck.exists()) {
-        throw new Error("Could not initialize call room.");
-      }
-    }
-  }
-  return safeRoomId;
-}
-
-export async function joinFirestoreCallRoom(input: {
-  roomId: string;
-  peerId: string;
-  uid: string;
-  displayName: string;
-  track: string;
-  country: string;
-  avatarUrl?: string;
-  mode: "audio" | "video";
-  muted: boolean;
-  videoOff: boolean;
-}): Promise<void> {
-  const safeRoomId = await ensureFirestoreCallRoom(input.roomId, input.uid);
-  const safePeerId = sanitizeCallId(input.peerId);
-  const peersCol = collection(db, "callRooms", safeRoomId, "peers");
-
-  const now = Date.now();
-  const signalsCol = collection(db, "callRooms", safeRoomId, "signals");
-
-  // Clean up any stale peer entries & leftover signal docs from prior sessions
-  try {
-    const [existingSnap, staleToSnap, staleFromSnap] = await Promise.all([
-      getDocs(query(peersCol, where("uid", "==", input.uid), limit(20))),
-      getDocs(query(signalsCol, where("toUid", "==", input.uid), limit(120))),
-      getDocs(query(signalsCol, where("fromUid", "==", input.uid), limit(120))),
-    ]);
-    await Promise.all([
-      ...existingSnap.docs.map(async (d) => {
-        const data = d.data() as Record<string, unknown>;
-        if (String(data.uid ?? "") === input.uid && d.id !== safePeerId) {
-          await deleteDoc(d.ref).catch(() => {});
-        }
-      }),
-      ...staleToSnap.docs.map(async (d) => {
-        const data = d.data() as Record<string, unknown>;
-        const createdMs = typeof data.createdAtMs === "number" ? data.createdAtMs : 0;
-        const toPeer = String(data.toPeerId ?? "");
-        if (toPeer !== safePeerId && (createdMs === 0 || createdMs < now - 15_000)) {
-          await deleteDoc(d.ref).catch(() => {});
-        }
-      }),
-      ...staleFromSnap.docs.map(async (d) => {
-        const data = d.data() as Record<string, unknown>;
-        const createdMs = typeof data.createdAtMs === "number" ? data.createdAtMs : 0;
-        const fromPeer = String(data.fromPeerId ?? "");
-        if (fromPeer !== safePeerId && (createdMs === 0 || createdMs < now - 15_000)) {
-          await deleteDoc(d.ref).catch(() => {});
-        }
-      }),
-    ]);
-  } catch {
-    // Non-fatal cleanup
-  }
-  const payload: Record<string, unknown> = {
-    id: safePeerId,
-    roomId: safeRoomId,
-    peerId: safePeerId,
-    uid: input.uid,
-    displayName: clampString(input.displayName, "Member", 80),
-    track: clampString(input.track, "LL.B.", 60),
-    country: clampString(input.country || "Worldwide", "Worldwide", 60),
-    mode: input.mode === "video" ? "video" : "audio",
-    muted: Boolean(input.muted),
-    videoOff: Boolean(input.videoOff),
-    p2pPeers: [],
-    joinedAtMs: now,
-    lastSeenAtMs: now,
-    createdAt: serverTimestamp(),
-    updatedAt: serverTimestamp(),
-  };
-  const safeAv = sanitizeAvatarUrl(input.avatarUrl);
-  if (safeAv) {
-    payload.avatarUrl = safeAv;
-  }
-
-  try {
-    await setDoc(doc(db, "callRooms", safeRoomId, "peers", safePeerId), payload);
-  } catch (err) {
-    handleFirestoreError(
-      err,
-      OperationType.CREATE,
-      `callRooms/${safeRoomId}/peers/${safePeerId}`
-    );
-  }
-}
-
-export async function updateFirestoreCallPeer(input: {
-  roomId: string;
-  peerId: string;
-  mode?: "audio" | "video";
-  muted?: boolean;
-  videoOff?: boolean;
-  p2pPeers?: string[];
-  displayName?: string;
-  track?: string;
-  country?: string;
-  avatarUrl?: string;
-}): Promise<void> {
-  const safeRoomId = sanitizeCallId(input.roomId);
-  const safePeerId = sanitizeCallId(input.peerId);
-  const ref = doc(db, "callRooms", safeRoomId, "peers", safePeerId);
-  const patch: Record<string, unknown> = {
-    lastSeenAtMs: Date.now(),
-    updatedAt: serverTimestamp(),
-  };
-  if (input.mode !== undefined) patch.mode = input.mode;
-  if (input.muted !== undefined) patch.muted = Boolean(input.muted);
-  if (input.videoOff !== undefined) patch.videoOff = Boolean(input.videoOff);
-  if (input.p2pPeers !== undefined) patch.p2pPeers = input.p2pPeers.slice(0, 40);
-  if (input.displayName !== undefined) {
-    patch.displayName = clampString(input.displayName, "Member", 80);
-  }
-  if (input.track !== undefined) {
-    patch.track = clampString(input.track, "LL.B.", 60);
-  }
-  if (input.country !== undefined) {
-    patch.country = clampString(input.country || "Worldwide", "Worldwide", 60);
-  }
-  if (input.avatarUrl !== undefined) {
-    const av = sanitizeAvatarUrl(input.avatarUrl);
-    patch.avatarUrl = av || "";
-  }
-  try {
-    await updateDoc(ref, patch);
-  } catch {
-    // Non-fatal if already left
-  }
-}
-
-export async function leaveFirestoreCallRoom(
-  roomId: string,
-  peerId: string
-): Promise<void> {
-  const safeRoomId = sanitizeCallId(roomId);
-  const safePeerId = sanitizeCallId(peerId);
-  try {
-    await deleteDoc(doc(db, "callRooms", safeRoomId, "peers", safePeerId));
-  } catch {
-    // Best-effort leave
-  }
-}
-
-export function subscribeCallRoomPeers(
-  roomId: string,
-  onData: (peers: FirestoreCallPeer[]) => void,
-  onError?: (err: Error) => void
-): () => void {
-  const safeRoomId = sanitizeCallId(roomId);
-  const q = query(collection(db, "callRooms", safeRoomId, "peers"), limit(40));
-  return onSnapshot(
-    q,
-    (snapshot) => {
-      const cutoff = Date.now() - 180_000;
-      const peers: FirestoreCallPeer[] = snapshot.docs
-        .map((d): FirestoreCallPeer => {
-          const data = d.data() as Record<string, unknown>;
-          const mode: FirestoreCallPeer["mode"] =
-            data.mode === "video" ? "video" : "audio";
-          const updatedAtTs = data.updatedAt as
-            | { toMillis?: () => number }
-            | undefined;
-          const serverUpdatedAtMs =
-            updatedAtTs && typeof updatedAtTs.toMillis === "function"
-              ? updatedAtTs.toMillis()
-              : 0;
-          const rawLastSeenAtMs =
-            typeof data.lastSeenAtMs === "number" ? data.lastSeenAtMs : 0;
-          const effectiveLastSeenAtMs = Math.max(
-            rawLastSeenAtMs,
-            serverUpdatedAtMs
-          );
-          return {
-            id: String(data.id ?? d.id),
-            roomId: String(data.roomId ?? safeRoomId),
-            peerId: String(data.peerId ?? d.id),
-            uid: String(data.uid ?? ""),
-            displayName: String(data.displayName ?? "Member"),
-            track: String(data.track ?? "LL.B."),
-            country: String(data.country ?? "Worldwide"),
-            ...(typeof data.avatarUrl === "string" && data.avatarUrl
-              ? { avatarUrl: data.avatarUrl }
-              : {}),
-            mode,
-            muted: Boolean(data.muted),
-            videoOff: Boolean(data.videoOff),
-            ...(Array.isArray(data.p2pPeers)
-              ? {
-                  p2pPeers: (data.p2pPeers as unknown[]).filter(
-                    (u): u is string => typeof u === "string"
-                  ),
-                }
-              : {}),
-            joinedAtMs:
-              typeof data.joinedAtMs === "number" ? data.joinedAtMs : 0,
-            lastSeenAtMs: effectiveLastSeenAtMs,
-          };
-        })
-        .filter((p) => p.uid.length > 0 && p.lastSeenAtMs >= cutoff)
-        .sort((a, b) => a.joinedAtMs - b.joinedAtMs);
-      onData(peers);
-    },
-    (error) => {
-      if (onError) onError(error);
-    }
-  );
-}
-
-export async function sendFirestoreCallSignal(input: {
-  roomId: string;
-  fromPeerId: string;
-  fromUid: string;
-  toPeerId: string;
-  toUid: string;
-  kind: "offer" | "answer" | "candidate" | "bye";
-  payload: unknown;
-}): Promise<void> {
-  if (!auth.currentUser) return;
-  const safeRoomId = sanitizeCallId(input.roomId);
-  const safeFromPeerId = sanitizeCallId(input.fromPeerId);
-  const safeToPeerId = sanitizeCallId(input.toPeerId);
-  const signalId = sanitizeCallId(
-    `sig-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
-  );
-  const serialized =
-    typeof input.payload === "string"
-      ? input.payload
-      : JSON.stringify(input.payload);
-  if (!serialized || serialized.length > 32_000) return;
-
-  try {
-    await setDoc(doc(db, "callRooms", safeRoomId, "signals", signalId), {
-      id: signalId,
-      roomId: safeRoomId,
-      fromPeerId: safeFromPeerId,
-      fromUid: input.fromUid,
-      toPeerId: safeToPeerId,
-      toUid: input.toUid,
-      kind: input.kind,
-      payload: serialized,
-      createdAtMs: Date.now(),
-      createdAt: serverTimestamp(),
-    });
-  } catch {
-    // Non-fatal signaling drop
-  }
-}
-
-export async function deleteFirestoreCallSignal(
-  roomId: string,
-  signalId: string
-): Promise<void> {
-  const safeRoomId = sanitizeCallId(roomId);
-  const safeSignalId = sanitizeCallId(signalId);
-  try {
-    await deleteDoc(doc(db, "callRooms", safeRoomId, "signals", safeSignalId));
-  } catch {
-    // Non-fatal cleanup
-  }
-}
-
-export function subscribeIncomingCallSignals(
-  roomId: string,
-  myUid: string,
-  myPeerId: string,
-  onSignals: (signals: FirestoreCallSignal[]) => void,
-  onError?: (err: Error) => void
-): () => void {
-  const safeRoomId = sanitizeCallId(roomId);
-  const safeMyPeerId = sanitizeCallId(myPeerId);
-  const q = query(
-    collection(db, "callRooms", safeRoomId, "signals"),
-    where("toUid", "==", myUid),
-    limit(120)
-  );
-  return onSnapshot(
-    q,
-    (snapshot) => {
-      const now = Date.now();
-      const items: FirestoreCallSignal[] = [];
-      for (const d of snapshot.docs) {
-        const data = d.data() as Record<string, unknown>;
-        const rawKind = String(data.kind ?? "candidate");
-        const kind: FirestoreCallSignal["kind"] =
-          rawKind === "offer" ||
-          rawKind === "answer" ||
-          rawKind === "bye"
-            ? rawKind
-            : "candidate";
-        const createdAtMs =
-          typeof data.createdAtMs === "number" ? data.createdAtMs : 0;
-        const toPeerId = String(data.toPeerId ?? "");
-        const fromPeerId = String(data.fromPeerId ?? "");
-        const isStale = createdAtMs > 0 && now - createdAtMs > 45_000;
-        if (toPeerId !== safeMyPeerId || isStale) {
-          if (isStale || (toPeerId !== safeMyPeerId && (createdAtMs === 0 || now - createdAtMs > 15_000))) {
-            void deleteDoc(d.ref).catch(() => {});
-          }
-          continue;
-        }
-        if (fromPeerId === safeMyPeerId) continue;
-        items.push({
-          id: String(data.id ?? d.id),
-          roomId: String(data.roomId ?? safeRoomId),
-          fromPeerId,
-          fromUid: String(data.fromUid ?? ""),
-          toPeerId,
-          toUid: String(data.toUid ?? ""),
-          kind,
-          payload: String(data.payload ?? ""),
-          createdAtMs,
-        });
-      }
-      items.sort((a, b) => a.createdAtMs - b.createdAtMs);
-      onSignals(items);
-    },
-    (error) => {
-      if (onError) onError(error);
-    }
-  );
-}
 
 
 

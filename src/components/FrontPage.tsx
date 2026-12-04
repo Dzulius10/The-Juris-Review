@@ -433,7 +433,7 @@ export function FrontPage({
           </h1>
 
           <p className="text-xs sm:text-sm text-neutral-300 font-serif italic leading-relaxed break-words">
-            Where the conversation becomes literature. | Dissecting the law, one publication at a time. | An annex of The Learned Conversation
+            Where the conversation becomes literature &middot; Dissecting the law, one publication at a time &middot; An annex of The Learned Conversation
           </p>
         </div>
 
@@ -1238,7 +1238,7 @@ export function FrontPage({
                     : "Save or endorse essays while browsing to build your personal study docket here."
                 : "Try selecting another editorial desk or clearing your search query."}
           </p>
-          {activeTab === "custom" && (
+          {activeTab === "custom" ? (
             <button
               type="button"
               onClick={onOpenImport}
@@ -1246,7 +1246,20 @@ export function FrontPage({
             >
               Add Case / Note
             </button>
-          )}
+          ) : (isSearching || selectedDesk !== "All" || subjectFilter !== "All") &&
+            activeTab !== "bookmarks" ? (
+            <button
+              type="button"
+              onClick={() => {
+                setSearchQuery("");
+                setSelectedDesk("All");
+                setSubjectFilter("All");
+              }}
+              className="min-h-[40px] px-5 py-2 text-xs font-semibold rounded-full border border-neutral-700 bg-black text-white cursor-pointer hover:border-white"
+            >
+              Reset Filters
+            </button>
+          ) : null}
         </section>
       ) : (
         <div className="space-y-8 sm:space-y-10">

@@ -1,14 +1,14 @@
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import {
   AlertCircle,
+  AudioLines,
   Hand,
   Headphones,
   Loader2,
   Mic,
   MicOff,
-  Phone,
-  PhoneOff,
   Send,
+  Square,
   Volume2,
 } from "lucide-react";
 
@@ -442,7 +442,7 @@ export function LiveVoicePanel() {
               ) : aiSpeaking ? (
                 <Volume2 className="w-7 h-7" />
               ) : (
-                <Phone className="w-7 h-7" />
+                <AudioLines className="w-7 h-7" />
               )}
             </div>
           </div>
@@ -451,15 +451,15 @@ export function LiveVoicePanel() {
             <p className="text-[11px] font-mono uppercase tracking-[0.16em] text-neutral-400">
               {status === "live"
                 ? echoGuard
-                  ? "Live Call · Echo Guard Active"
-                  : "Live Call · Headphones Mode"
-                : "Real-Time Voice Desk · General & Legal"}
+                  ? "Live AI Voice · Echo Guard Active"
+                  : "Live AI Voice · Headphones Mode"
+                : "Real-Time AI Voice Desk · General & Legal"}
             </p>
             <h2 className="font-display text-2xl sm:text-3xl font-semibold tracking-tight text-white text-balance">
               {status === "idle"
                 ? "Speak Naturally About Any Topic"
                 : status === "connecting"
-                  ? "Establishing Live Voice Channel..."
+                  ? "Establishing Live AI Voice Session..."
                   : aiSpeaking
                     ? "TJR Voice Assistant is Speaking"
                     : micMuted
@@ -480,8 +480,8 @@ export function LiveVoicePanel() {
                 onClick={() => void startLiveSession()}
                 className="min-h-[44px] px-7 py-2.5 rounded-full bg-white text-black text-xs sm:text-sm font-semibold inline-flex items-center gap-2 cursor-pointer hover:bg-neutral-200 active:scale-[0.98] transition-all whitespace-nowrap shrink-0"
               >
-                <Phone className="w-4 h-4 shrink-0" />
-                <span>Start Voice Call</span>
+                <AudioLines className="w-4 h-4 shrink-0" />
+                <span>Start AI Voice Session</span>
               </button>
             ) : (
               <>
@@ -536,8 +536,8 @@ export function LiveVoicePanel() {
                   onClick={stopSession}
                   className="min-h-[44px] px-5 py-2 rounded-full text-xs font-semibold bg-red-600 hover:bg-red-500 text-white inline-flex items-center gap-1.5 cursor-pointer active:scale-[0.97] transition-all whitespace-nowrap shrink-0"
                 >
-                  <PhoneOff className="w-3.5 h-3.5 shrink-0" />
-                  <span>End Call</span>
+                  <Square className="w-3.5 h-3.5 shrink-0 fill-current" />
+                  <span>End Session</span>
                 </button>
               </>
             )}
@@ -552,7 +552,7 @@ export function LiveVoicePanel() {
                 Tap a Topic to Begin
               </span>
               <span className="hidden sm:inline text-neutral-500">
-                Starts voice call &amp; asks immediately
+                Starts AI voice session &amp; asks immediately
               </span>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -623,7 +623,7 @@ export function LiveVoicePanel() {
             type="text"
             value={textInput}
             onChange={(e) => setTextInput(e.target.value)}
-            placeholder="Or type a message into the active voice call..."
+            placeholder="Or type a message into the active AI voice session..."
             className="flex-1 min-h-[44px] px-4 py-2.5 text-xs sm:text-sm bg-neutral-950 border border-neutral-800 focus:border-white rounded-xl text-white placeholder:text-neutral-500 focus:outline-none transition-colors"
           />
           <button

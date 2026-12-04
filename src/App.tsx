@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { MotionConfig } from "motion/react";
 import { deleteUser, onAuthStateChanged } from "firebase/auth";
-import { Phone, PhoneIncoming, PhoneOff, Video, Volume2, VolumeX } from "lucide-react";
 import { tjrLogoUrl } from "./assets/media";
 import { AccountSuspendedScreen } from "./components/AccountSuspendedScreen";
 import { AboutView } from "./components/AboutView";
@@ -9,9 +8,7 @@ import { AskAIView } from "./components/AskAIView";
 import { AuthView } from "./components/AuthView";
 import { AuthorCardModal } from "./components/AuthorCardModal";
 import { ChannelsView } from "./components/ChannelsView";
-import { DiscussionCallPanel } from "./components/DiscussionCallPanel";
-import { CallsView } from "./components/CallsView";
-import { ActiveCallSession, DiscussionsView } from "./components/DiscussionsView";
+import { DiscussionsView } from "./components/DiscussionsView";
 import {
   EssayForwardPickerModal,
   ForwardTargetPayload,
@@ -21,7 +18,6 @@ import { FounderUsersView } from "./components/FounderUsersView";
 import { FounderView } from "./components/FounderView";
 import { FrontPage } from "./components/FrontPage";
 import { ImportModal } from "./components/ImportModal";
-import { MemberAvatar } from "./components/MemberAvatar";
 import { OfflineIndicator } from "./components/OfflineIndicator";
 import {
   computeStreaks,
@@ -35,9 +31,7 @@ import { AppNavTab, TopBar } from "./components/TopBar";
 import { CURATED_ARTICLES } from "./data/articles";
 import {
   auth,
-  cancelCallInvitesForRoom,
   createAccountWithEmail,
-  createCallInvite,
   createOrOpenPrivateChat,
   deleteCurrentUserAccount,
   deleteEssaySubmission,
@@ -49,7 +43,6 @@ import {
   loadOrCreateUserAccount,
   markEssaySharedPlatform,
   publishEssay,
-  respondToCallInvite,
   saveUserAiChat,
   saveUserCustomArticle,
   saveUserFlashcard,
@@ -60,10 +53,8 @@ import {
   signOutAccount,
   submitEssayForApproval,
   submitModerationAppeal,
-  subscribeCallInviteStatus,
   subscribeDiscussions,
   subscribeFounderNotices,
-  subscribeIncomingCallInvites,
   subscribeOwnRoleGrant,
   subscribePublishedArticles,
   subscribeUserAiChats,
@@ -103,22 +94,7 @@ import {
   getNotificationPrefs,
   pushAppNotification,
   subscribeNotificationPrefs,
-  triggerIncomingCallSystemNotification,
 } from "./services/notifications";
-
-interface IncomingCallInvite {
-  inviteId?: string;
-  callId: string;
-  roomId: string;
-  roomKind: "private" | "public" | "chamber";
-  roomTitle: string;
-  mode: "audio" | "video";
-  callerUid: string;
-  callerName: string;
-  callerAvatarUrl?: string;
-  targetUids: string[];
-  createdAtMs: number;
-}
 
 const STORAGE_KEYS = {
   bookmarks: "tjr_bookmarks_v1",
@@ -193,30 +169,6 @@ function formatFriendlyAuthError(err: unknown): string {
     return "Too many attempts right now. Please wait a minute and try again.";
   }
   return raw || "Unable to complete authentication.";
-}
-
-function primeAudioPlaybackGesture(): void {
-  try {
-    const AudioCtx =
-      window.AudioContext ||
-      (window as unknown as { webkitAudioContext?: typeof AudioContext })
-        .webkitAudioContext;
-    if (!AudioCtx) return;
-    const ctx = new AudioCtx();
-    if (ctx.state === "suspended") {
-      void ctx.resume().catch(() => {});
-    }
-    const buf = ctx.createBuffer(1, 1, 22050);
-    const src = ctx.createBufferSource();
-    src.buffer = buf;
-    src.connect(ctx.destination);
-    src.start(0);
-    window.setTimeout(() => {
-      void ctx.close().catch(() => {});
-    }, 150);
-  } catch {
-    // Ignore AudioContext restriction
-  }
 }
 
 export default function App() {
@@ -320,64 +272,6 @@ export default function App() {
     id: string;
     nonce: number;
   } | null>(null);
-  const [activeCall, setActiveCall] = useState<ActiveCallSession | null>(null);
-  const [callMinimized, setCallMinimized] = useState(false);
-  const [incomingCall, setIncomingCall] = useState<IncomingCallInvite | null>(null);
-  const [ringtoneMuted, setRingtoneMuted] = useState(false);
-  const [viewedDiscussionRoomId, setViewedDiscussionRoomId] = useState<
-    string | null
-  >(null);
-
-  const activeCallRef = useRef<ActiveCallSession | null>(null);
-  activeCallRef.current = activeCall;
-  const incomingCallRef = useRef<IncomingCallInvite | null>(null);
-  incomingCallRef.current = incomingCall;
-  const profileRef = useRef<StudentProfile | null>(null);
-  profileRef.current = profile;
-  const globalCallWsRef = useRef<WebSocket | null>(null);
-  const dismissedCallIdsRef = useRef<Set<string>>(
-    (() => {
-      try {
-        if (typeof window !== "undefined") {
-          const raw = window.sessionStorage.getItem("tjr_dismissed_call_ids_v1");
-          if (raw) {
-            const parsed = JSON.parse(raw);
-            if (Array.isArray(parsed)) {
-              return new Set(
-                parsed.filter((id): id is string => typeof id === "string")
-              );
-            }
-          }
-        }
-      } catch {
-        // ignore storage errors
-      }
-      return new Set<string>();
-    })()
-  );
-  const markCallDismissed = useCallback((callId: string) => {
-    if (!callId) return;
-    dismissedCallIdsRef.current.add(callId);
-    try {
-      if (typeof window !== "undefined") {
-        const recent = Array.from(dismissedCallIdsRef.current).slice(-100);
-        window.sessionStorage.setItem(
-          "tjr_dismissed_call_ids_v1",
-          JSON.stringify(recent)
-        );
-      }
-    } catch {
-      // ignore storage errors
-    }
-  }, []);
-  const notifiedCallIdsRef = useRef<Set<string>>(new Set());
-  const activeOutgoingInviteIdRef = useRef<string | null>(null);
-  const [activeOutgoingInvite, setActiveOutgoingInvite] = useState<{
-    inviteId: string;
-    roomId: string;
-  } | null>(null);
-  const firestoreInvitesRef = useRef<IncomingCallInvite[]>([]);
-  const serverInvitesRef = useRef<IncomingCallInvite[]>([]);
   const [notificationPrefs, setNotificationPrefs] = useState<NotificationPrefs>(
     () => getNotificationPrefs()
   );
@@ -794,9 +688,6 @@ export default function App() {
         const confirmedLabel =
           grant.role === "founder" ? "Founder" : "TJR Member";
         void (async () => {
-          setActiveCall(null);
-          setCallMinimized(false);
-          setViewedDiscussionRoomId(null);
           await updateUserPresence(profile.uid, false).catch(() => {});
           await signOutAccount().catch(() => {});
           setProfile(null);
@@ -1042,7 +933,6 @@ export default function App() {
         "progress",
         "ask",
         "discussions",
-        "calls",
         "channels",
         "about",
         "account",
@@ -1113,550 +1003,12 @@ export default function App() {
     };
   }, [profile?.uid]);
 
-  const sendCallRespond = useCallback(
-    (
-      roomId: string,
-      action: "answer" | "decline" | "cancel",
-      inviteId?: string,
-      isGroupInvite?: boolean
-    ) => {
-      const uid = profileRef.current?.uid;
-      if (uid && inviteId && (action === "cancel" || !isGroupInvite)) {
-        void respondToCallInvite({
-          inviteId,
-          uid,
-          status:
-            action === "answer"
-              ? "answered"
-              : action === "decline"
-              ? "declined"
-              : "cancelled",
-        });
-      }
-      if (uid && action === "cancel") {
-        const outgoingId = activeOutgoingInviteIdRef.current;
-        if (outgoingId) {
-          activeOutgoingInviteIdRef.current = null;
-          setActiveOutgoingInvite(null);
-          void respondToCallInvite({
-            inviteId: outgoingId,
-            uid,
-            status: "cancelled",
-          });
-        }
-        void cancelCallInvitesForRoom(roomId, uid);
-      }
-
-      const ws = globalCallWsRef.current;
-      if (ws && ws.readyState === WebSocket.OPEN) {
-        try {
-          const wsType =
-            action === "answer"
-              ? "answer-call"
-              : action === "decline"
-              ? "decline-call"
-              : "cancel-ring";
-          ws.send(JSON.stringify({ type: wsType, roomId, uid }));
-        } catch {
-          // ignore WS send error; HTTP fallback follows
-        }
-      }
-      void fetch("/api/calls/respond", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ roomId, uid, action }),
-      }).catch(() => {});
-    },
-    []
-  );
-
-  const ringUsersForCall = useCallback((call: ActiveCallSession) => {
-    const currentProfile = profileRef.current;
-    if (!currentProfile?.uid || !call.targetUids || call.targetUids.length === 0) {
-      return;
-    }
-    const callId = `call-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-    const inviteId = `inv-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-    activeOutgoingInviteIdRef.current = inviteId;
-    setActiveOutgoingInvite({ inviteId, roomId: call.roomId });
-
-    void createCallInvite({
-      inviteId,
-      callId,
-      roomId: call.roomId,
-      roomKind: call.roomKind,
-      roomTitle: call.roomTitle,
-      mode: call.mode,
-      callerUid: currentProfile.uid,
-      callerName: currentProfile.displayName,
-      callerAvatarUrl: currentProfile.avatarUrl,
-      targetUids: call.targetUids,
-    }).catch((err) => {
-      console.warn(
-        "Failed to create Firestore call invite:",
-        err instanceof Error ? err.message : String(err)
-      );
-    });
-
-    const payload = {
-      type: "ring-call",
-      callId,
-      roomId: call.roomId,
-      roomKind: call.roomKind,
-      roomTitle: call.roomTitle,
-      mode: call.mode,
-      callerUid: currentProfile.uid,
-      callerName: currentProfile.displayName,
-      callerAvatarUrl: currentProfile.avatarUrl,
-      targetUids: call.targetUids,
-    };
-    const ws = globalCallWsRef.current;
-    if (ws && ws.readyState === WebSocket.OPEN) {
-      try {
-        ws.send(JSON.stringify(payload));
-      } catch {
-        // HTTP fallback follows
-      }
-    }
-    void fetch("/api/calls/ring", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    }).catch(() => {});
-  }, []);
-
-  const answerIncomingCall = useCallback(
-    (inv: IncomingCallInvite) => {
-      primeAudioPlaybackGesture();
-      markCallDismissed(inv.callId);
-      const isGroupInvite = (inv.targetUids?.length ?? 0) > 1;
-      sendCallRespond(inv.roomId, "answer", inv.inviteId, isGroupInvite);
-      setIncomingCall(null);
-      setRingtoneMuted(false);
-      setActiveArticleId(null);
-      setReaderFocusMode(false);
-      setActiveCall({
-        roomId: inv.roomId,
-        roomKind: inv.roomKind,
-        roomTitle: inv.roomTitle,
-        mode: inv.mode,
-        isLargeGroupVoiceChat:
-          inv.roomKind === "public" || (inv.targetUids?.length ?? 0) > 20,
-      });
-      setJumpToDiscussionRoom({
-        kind: inv.roomKind,
-        id: inv.roomId,
-        nonce: Date.now(),
-      });
-      setCallMinimized(false);
-      setActiveTab("discussions");
-    },
-    [markCallDismissed, sendCallRespond]
-  );
-
-  const declineIncomingCall = useCallback(
-    (inv: IncomingCallInvite) => {
-      markCallDismissed(inv.callId);
-      const isGroupInvite = (inv.targetUids?.length ?? 0) > 1;
-      sendCallRespond(inv.roomId, "decline", inv.inviteId, isGroupInvite);
-      setIncomingCall((prev) => (prev?.callId === inv.callId ? null : prev));
-      setRingtoneMuted(false);
-    },
-    [markCallDismissed, sendCallRespond]
-  );
-
-  // Global App-Wide Incoming Call Listener (Firestore Primary + WebSocket/Polling Boost)
-  useEffect(() => {
-    const uid = profile?.uid;
-    if (!uid) {
-      firestoreInvitesRef.current = [];
-      serverInvitesRef.current = [];
-      setIncomingCall(null);
-      return;
-    }
-
-    let disposed = false;
-    let ws: WebSocket | null = null;
-    let reconnectTimer: number | null = null;
-    let pingTimer: number | null = null;
-
-    const reconcileInvites = () => {
-      if (disposed) return;
-      const byCallId = new Map<string, IncomingCallInvite>();
-      for (const inv of serverInvitesRef.current) {
-        if (inv && inv.callId) byCallId.set(inv.callId, inv);
-      }
-      for (const inv of firestoreInvitesRef.current) {
-        if (inv && inv.callId) byCallId.set(inv.callId, inv);
-      }
-
-      const eligible = Array.from(byCallId.values())
-        .filter(
-          (inv) =>
-            inv &&
-            inv.roomId &&
-            inv.callerUid !== uid &&
-            !dismissedCallIdsRef.current.has(inv.callId) &&
-            activeCallRef.current?.roomId !== inv.roomId
-        )
-        .sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0));
-
-      if (eligible.length === 0) {
-        if (incomingCallRef.current) {
-          setIncomingCall(null);
-        }
-        return;
-      }
-
-      const nextInv = eligible[0];
-      setIncomingCall((prev) => {
-        if (
-          prev &&
-          prev.callId === nextInv.callId &&
-          prev.inviteId === nextInv.inviteId
-        ) {
-          return prev;
-        }
-        return nextInv;
-      });
-
-      if (!notifiedCallIdsRef.current.has(nextInv.callId)) {
-        notifiedCallIdsRef.current.add(nextInv.callId);
-        setRingtoneMuted(false);
-        triggerIncomingCallSystemNotification({
-          callId: nextInv.callId,
-          roomId: nextInv.roomId,
-          roomKind: nextInv.roomKind,
-          roomTitle: nextInv.roomTitle,
-          mode: nextInv.mode,
-          callerName: nextInv.callerName,
-        });
-        pushAppNotification({
-          dedupeKey: `incoming-call:${nextInv.callId}`,
-          dedupeWindowMs: 45_000,
-          title: `${nextInv.callerName} is calling`,
-          body:
-            nextInv.mode === "video"
-              ? `Incoming Video Call · ${nextInv.roomTitle}`
-              : `Incoming Voice Call · ${nextInv.roomTitle}`,
-          category: "discussion",
-          targetTab: "discussions",
-        });
-      }
-    };
-
-    const unsubFirestoreInvites = subscribeIncomingCallInvites(
-      uid,
-      (fsInvites) => {
-        firestoreInvitesRef.current = fsInvites.map((inv) => ({
-          inviteId: inv.id,
-          callId: inv.callId,
-          roomId: inv.roomId,
-          roomKind: inv.roomKind,
-          roomTitle: inv.roomTitle,
-          mode: inv.mode,
-          callerUid: inv.callerUid,
-          callerName: inv.callerName,
-          callerAvatarUrl: inv.callerAvatarUrl,
-          targetUids: inv.targetUids,
-          createdAtMs: inv.createdAtMs,
-        }));
-        reconcileInvites();
-      },
-      (err) => {
-        console.warn("Incoming call invite listener error:", err.message);
-      }
-    );
-
-    const connectWs = () => {
-      if (disposed) return;
-      try {
-        const wsProtocol =
-          window.location.protocol === "https:" ? "wss:" : "ws:";
-        ws = new WebSocket(`${wsProtocol}//${window.location.host}/ws/calls`);
-        globalCallWsRef.current = ws;
-
-        ws.onopen = () => {
-          if (disposed || !ws) return;
-          ws.send(JSON.stringify({ type: "register-user", uid }));
-        };
-
-        ws.onmessage = (event) => {
-          try {
-            const data = JSON.parse(String(event.data || "{}")) as {
-              type?: string;
-              invite?: IncomingCallInvite;
-              invites?: IncomingCallInvite[];
-              roomId?: string;
-              callId?: string;
-            };
-            if (data.type === "incoming-call" && data.invite) {
-              const incoming = data.invite;
-              serverInvitesRef.current = [
-                incoming,
-                ...serverInvitesRef.current.filter(
-                  (i) => i.callId !== incoming.callId
-                ),
-              ];
-              reconcileInvites();
-            } else if (
-              data.type === "incoming-calls" &&
-              Array.isArray(data.invites)
-            ) {
-              serverInvitesRef.current = data.invites;
-              reconcileInvites();
-            } else if (data.type === "call-ended") {
-              serverInvitesRef.current = serverInvitesRef.current.filter(
-                (i) =>
-                  !(
-                    (data.callId && i.callId === data.callId) ||
-                    (data.roomId && i.roomId === data.roomId)
-                  )
-              );
-              firestoreInvitesRef.current = firestoreInvitesRef.current.filter(
-                (i) =>
-                  !(
-                    (data.callId && i.callId === data.callId) ||
-                    (data.roomId && i.roomId === data.roomId)
-                  )
-              );
-              reconcileInvites();
-            } else if (
-              data.type === "call-declined" &&
-              data.roomId &&
-              activeCallRef.current?.roomId === data.roomId &&
-              activeCallRef.current.roomKind === "private" &&
-              (activeCallRef.current.targetUids?.length ?? 0) === 1
-            ) {
-              activeOutgoingInviteIdRef.current = null;
-              setActiveOutgoingInvite(null);
-              setActiveCall(null);
-              setCallMinimized(false);
-            }
-          } catch {
-            // ignore malformed WS frame
-          }
-        };
-
-        ws.onclose = () => {
-          if (globalCallWsRef.current === ws) {
-            globalCallWsRef.current = null;
-          }
-          if (!disposed) {
-            reconnectTimer = window.setTimeout(connectWs, 3500);
-          }
-        };
-      } catch {
-        reconnectTimer = window.setTimeout(connectWs, 4000);
-      }
-    };
-
-    const pollIncoming = async () => {
-      if (disposed) return;
-      try {
-        const res = await fetch(
-          `/api/calls/incoming?uid=${encodeURIComponent(uid)}`
-        );
-        if (!res.ok) return;
-        const data = (await res.json()) as {
-          invites?: IncomingCallInvite[];
-        };
-        if (Array.isArray(data.invites)) {
-          serverInvitesRef.current = data.invites;
-          reconcileInvites();
-        }
-      } catch {
-        // ignore transient poll error
-      }
-    };
-
-    connectWs();
-    void pollIncoming();
-    const pollInterval = window.setInterval(() => {
-      void pollIncoming();
-    }, 3500);
-    pingTimer = window.setInterval(() => {
-      if (ws && ws.readyState === WebSocket.OPEN) {
-        ws.send(JSON.stringify({ type: "ping" }));
-      }
-    }, 20_000);
-
-    return () => {
-      disposed = true;
-      unsubFirestoreInvites();
-      firestoreInvitesRef.current = [];
-      serverInvitesRef.current = [];
-      window.clearInterval(pollInterval);
-      if (pingTimer) window.clearInterval(pingTimer);
-      if (reconnectTimer) window.clearTimeout(reconnectTimer);
-      if (ws) {
-        try {
-          ws.close();
-        } catch {
-          // ignore
-        }
-      }
-      if (globalCallWsRef.current === ws) {
-        globalCallWsRef.current = null;
-      }
-    };
-  }, [profile?.uid]);
-
-  // If the other user declines a 1:1 private call via Firestore, stop caller's ringing screen cleanly
-  useEffect(() => {
-    if (
-      !activeOutgoingInvite ||
-      !activeCall ||
-      activeCall.roomId !== activeOutgoingInvite.roomId ||
-      activeCall.roomKind !== "private" ||
-      (activeCall.targetUids?.length ?? 0) !== 1
-    ) {
-      return;
-    }
-    const unsub = subscribeCallInviteStatus(
-      activeOutgoingInvite.inviteId,
-      (status) => {
-        if (status === "declined") {
-          activeOutgoingInviteIdRef.current = null;
-          setActiveOutgoingInvite(null);
-          setActiveCall(null);
-          setCallMinimized(false);
-        }
-      }
-    );
-    return () => unsub();
-  }, [activeOutgoingInvite, activeCall]);
-
-  // WhatsApp-style Ringtone & Haptic Vibration Loop while Incoming Call is active
-  useEffect(() => {
-    if (!incomingCall) return;
-
-    const currentCallId = incomingCall.callId;
-    const autoExpireTimer = window.setTimeout(() => {
-      markCallDismissed(currentCallId);
-      setIncomingCall((prev) =>
-        prev?.callId === currentCallId ? null : prev
-      );
-    }, 45_000);
-
-    if (ringtoneMuted) {
-      return () => {
-        window.clearTimeout(autoExpireTimer);
-      };
-    }
-
-    let audioCtx: AudioContext | null = null;
-    const playRingBurst = () => {
-      try {
-        if (typeof navigator !== "undefined" && "vibrate" in navigator) {
-          navigator.vibrate([320, 140, 320]);
-        }
-      } catch {
-        // ignore vibrate errors
-      }
-      try {
-        const AudioCtx =
-          window.AudioContext ||
-          (window as unknown as { webkitAudioContext?: typeof AudioContext })
-            .webkitAudioContext;
-        if (!AudioCtx) return;
-        if (!audioCtx) {
-          audioCtx = new AudioCtx();
-        }
-        if (audioCtx.state === "suspended") {
-          void audioCtx.resume().catch(() => {});
-        }
-        const now = audioCtx.currentTime;
-        const notes = [
-          { freq: 523.25, start: 0, dur: 0.16 },
-          { freq: 659.25, start: 0.18, dur: 0.18 },
-          { freq: 587.33, start: 0.42, dur: 0.16 },
-          { freq: 783.99, start: 0.6, dur: 0.24 },
-        ];
-        for (const n of notes) {
-          const osc = audioCtx.createOscillator();
-          const gain = audioCtx.createGain();
-          osc.type = "sine";
-          osc.frequency.setValueAtTime(n.freq, now + n.start);
-          gain.gain.setValueAtTime(0.0001, now + n.start);
-          gain.gain.exponentialRampToValueAtTime(0.11, now + n.start + 0.025);
-          gain.gain.exponentialRampToValueAtTime(
-            0.0001,
-            now + n.start + n.dur
-          );
-          osc.connect(gain);
-          gain.connect(audioCtx.destination);
-          osc.start(now + n.start);
-          osc.stop(now + n.start + n.dur + 0.02);
-        }
-      } catch {
-        // ignore audio autoplay restrictions
-      }
-    };
-
-    playRingBurst();
-    const ringInterval = window.setInterval(playRingBurst, 2400);
-
-    return () => {
-      window.clearTimeout(autoExpireTimer);
-      window.clearInterval(ringInterval);
-      if (audioCtx) {
-        void audioCtx.close().catch(() => {});
-      }
-    };
-  }, [incomingCall?.callId, ringtoneMuted]);
-
   const navigateFromNotification = useCallback(
     (item: {
-      action?: string;
       targetTab?: string;
       targetArticleId?: string;
       targetThreadId?: string;
-      targetRoomId?: string;
-      targetRoomKind?: string;
-      targetRoomTitle?: string;
-      targetCallMode?: string;
     }) => {
-      if (item.targetRoomId) {
-        const currentIncoming = incomingCallRef.current;
-        if (item.action === "decline") {
-          if (currentIncoming && currentIncoming.roomId === item.targetRoomId) {
-            declineIncomingCall(currentIncoming);
-          } else {
-            sendCallRespond(item.targetRoomId, "decline");
-          }
-          return;
-        }
-        const roomKind: "public" | "private" | "chamber" =
-          item.targetRoomKind === "private" || item.targetRoomKind === "chamber"
-            ? item.targetRoomKind
-            : "public";
-        const mode: "audio" | "video" =
-          item.targetCallMode === "video" ? "video" : "audio";
-        if (currentIncoming && currentIncoming.roomId === item.targetRoomId) {
-          answerIncomingCall(currentIncoming);
-          return;
-        }
-        sendCallRespond(item.targetRoomId, "answer");
-        setIncomingCall(null);
-        setActiveArticleId(null);
-        setReaderFocusMode(false);
-        setActiveCall({
-          roomId: item.targetRoomId,
-          roomKind,
-          roomTitle: item.targetRoomTitle || "Legal Call",
-          mode,
-          isLargeGroupVoiceChat: roomKind === "public",
-        });
-        setJumpToDiscussionRoom({
-          kind: roomKind,
-          id: item.targetRoomId,
-          nonce: Date.now(),
-        });
-        setCallMinimized(false);
-        setActiveTab("discussions");
-        return;
-      }
       if (item.targetArticleId) {
         setActiveArticleId(item.targetArticleId);
         return;
@@ -1672,13 +1024,12 @@ export default function App() {
         setActiveTab(item.targetTab as AppNavTab);
       }
     },
-    [answerIncomingCall, declineIncomingCall, sendCallRespond]
+    []
   );
 
   // Listen for notification clicks from Service Worker or Web Notification fallback
   useEffect(() => {
     const extractNavPayload = (data: Record<string, unknown>) => ({
-      action: typeof data.action === "string" ? data.action : undefined,
       targetTab:
         typeof data.targetTab === "string" ? data.targetTab : undefined,
       targetArticleId:
@@ -1688,20 +1039,6 @@ export default function App() {
       targetThreadId:
         typeof data.targetThreadId === "string"
           ? data.targetThreadId
-          : undefined,
-      targetRoomId:
-        typeof data.targetRoomId === "string" ? data.targetRoomId : undefined,
-      targetRoomKind:
-        typeof data.targetRoomKind === "string"
-          ? data.targetRoomKind
-          : undefined,
-      targetRoomTitle:
-        typeof data.targetRoomTitle === "string"
-          ? data.targetRoomTitle
-          : undefined,
-      targetCallMode:
-        typeof data.targetCallMode === "string"
-          ? data.targetCallMode
           : undefined,
     });
 
@@ -2077,9 +1414,6 @@ export default function App() {
   };
 
   const handleSignOut = async () => {
-    setActiveCall(null);
-    setCallMinimized(false);
-    setViewedDiscussionRoomId(null);
     if (profile?.uid) {
       await updateUserPresence(profile.uid, false).catch(() => {});
     }
@@ -2096,9 +1430,6 @@ export default function App() {
   const handleDeleteAccount = async (currentPassword: string) => {
     setAuthError(null);
     setAuthNotice(null);
-    setActiveCall(null);
-    setCallMinimized(false);
-    setViewedDiscussionRoomId(null);
     const deletedUid = profile?.uid ?? auth.currentUser?.uid ?? null;
     try {
       await deleteCurrentUserAccount(currentPassword);
@@ -2349,13 +1680,6 @@ export default function App() {
   }
 
   const hideChromeForFocus = Boolean(activeArticle && readerFocusMode);
-  const effectiveCallMinimized = Boolean(
-    activeCall &&
-      (callMinimized ||
-        (activeTab !== "discussions" && activeTab !== "calls") ||
-        Boolean(activeArticle) ||
-        (activeTab === "discussions" && viewedDiscussionRoomId !== activeCall.roomId))
-  );
 
   const lockDiscussionsViewport = activeTab === "discussions" && !activeArticle;
 
@@ -2389,121 +1713,6 @@ export default function App() {
             onSelectTab={handleSelectTab}
             onOpenAuth={handleOpenAuth}
             onOpenImport={() => setImportOpen(true)}
-          />
-        )}
-
-        {/* WhatsApp-style App-Wide Incoming Call Ringing Card */}
-        {incomingCall && !activeCall && (
-          <div
-            role="alertdialog"
-            aria-label={`Incoming ${incomingCall.mode === "video" ? "video" : "voice"} call from ${incomingCall.callerName}`}
-            className="fixed top-3 left-1/2 -translate-x-1/2 z-[80] w-[calc(100vw-1.25rem)] max-w-md rounded-2xl border border-emerald-500/45 bg-neutral-950/95 backdrop-blur-xl shadow-2xl p-3.5 animate-in fade-in slide-in-from-top-3 duration-200"
-          >
-            <div className="flex items-center gap-3 min-w-0">
-              <div className="relative shrink-0">
-                <MemberAvatar
-                  name={incomingCall.callerName}
-                  avatarUrl={incomingCall.callerAvatarUrl}
-                  sizeClass="w-12 h-12"
-                  textSizeClass="text-sm"
-                />
-                <span className="absolute -bottom-0.5 -right-0.5 w-5 h-5 rounded-full bg-emerald-500 text-black flex items-center justify-center ring-2 ring-neutral-950 animate-pulse">
-                  {incomingCall.mode === "video" ? (
-                    <Video className="w-2.5 h-2.5" />
-                  ) : (
-                    <PhoneIncoming className="w-2.5 h-2.5" />
-                  )}
-                </span>
-              </div>
-
-              <div className="min-w-0 flex-1">
-                <p className="text-[10px] font-mono uppercase tracking-wider text-emerald-400 flex items-center gap-1.5">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping" />
-                  <span>
-                    Incoming {incomingCall.mode === "video" ? "Video" : "Voice"} Call
-                  </span>
-                </p>
-                <p className="text-sm font-semibold text-white truncate">
-                  {incomingCall.callerName}
-                </p>
-                {incomingCall.roomTitle &&
-                  incomingCall.roomTitle !== incomingCall.callerName && (
-                    <p className="text-[11px] text-neutral-400 truncate">
-                      {incomingCall.roomTitle}
-                    </p>
-                  )}
-              </div>
-
-              <div className="flex items-center gap-1.5 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => setRingtoneMuted((m) => !m)}
-                  aria-label={ringtoneMuted ? "Unmute ringtone" : "Silence ringtone"}
-                  title={ringtoneMuted ? "Unmute ringtone" : "Silence ringtone"}
-                  className="w-9 h-9 rounded-full border border-neutral-800 bg-neutral-900 text-neutral-300 hover:text-white hover:border-neutral-600 inline-flex items-center justify-center cursor-pointer transition-colors"
-                >
-                  {ringtoneMuted ? (
-                    <VolumeX className="w-4 h-4" />
-                  ) : (
-                    <Volume2 className="w-4 h-4" />
-                  )}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => declineIncomingCall(incomingCall)}
-                  aria-label="Decline call"
-                  title="Decline"
-                  className="w-10 h-10 rounded-full bg-red-600 hover:bg-red-500 text-white inline-flex items-center justify-center cursor-pointer transition-all active:scale-95 shadow-lg"
-                >
-                  <PhoneOff className="w-4 h-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => answerIncomingCall(incomingCall)}
-                  aria-label="Answer call"
-                  title="Answer"
-                  className="w-10 h-10 rounded-full bg-emerald-500 hover:bg-emerald-400 text-black inline-flex items-center justify-center cursor-pointer transition-all active:scale-95 shadow-lg"
-                >
-                  {incomingCall.mode === "video" ? (
-                    <Video className="w-4 h-4" />
-                  ) : (
-                    <Phone className="w-4 h-4" />
-                  )}
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {activeCall && profile && (
-          <DiscussionCallPanel
-            key={`${activeCall.roomId}`}
-            roomId={activeCall.roomId}
-            roomKind={activeCall.roomKind}
-            roomTitle={activeCall.roomTitle}
-            profile={profile}
-            initialMode={activeCall.mode}
-            isLargeGroupVoiceChat={activeCall.isLargeGroupVoiceChat}
-            minimized={effectiveCallMinimized}
-            onToggleMinimize={() => setCallMinimized((m) => !m)}
-            onReturnToRoom={() => {
-              setActiveArticleId(null);
-              setReaderFocusMode(false);
-              setJumpToDiscussionRoom({
-                kind: activeCall.roomKind,
-                id: activeCall.roomId,
-                nonce: Date.now(),
-              });
-              setCallMinimized(false);
-              handleSelectTab("discussions");
-            }}
-            onClose={() => {
-              sendCallRespond(activeCall.roomId, "cancel");
-              activeOutgoingInviteIdRef.current = null;
-              setActiveOutgoingInvite(null);
-              setActiveCall(null);
-              setCallMinimized(false);
-            }}
           />
         )}
 
@@ -2597,15 +1806,6 @@ export default function App() {
               initialThreadId={pendingDiscussionId}
               initialPrivateChatId={pendingPrivateChatId}
               jumpToRoom={jumpToDiscussionRoom}
-              activeCall={activeCall}
-              onStartCall={(call) => {
-                primeAudioPlaybackGesture();
-                setActiveCall(call);
-                setCallMinimized(false);
-                ringUsersForCall(call);
-              }}
-              onFocusActiveCall={() => setCallMinimized(false)}
-              onViewedRoomChange={setViewedDiscussionRoomId}
               onOpenArticle={handleOpenArticle}
               onBack={() => handleSelectTab("issue")}
               onOpenAuth={handleOpenAuth}
@@ -2625,28 +1825,6 @@ export default function App() {
                   avatarUrl,
                 });
               }}
-            />
-          ) : activeTab === "calls" ? (
-            <CallsView
-              profile={profile}
-              activeCall={activeCall}
-              onStartCall={(call) => {
-                primeAudioPlaybackGesture();
-                setActiveCall(call);
-                setCallMinimized(false);
-                ringUsersForCall(call);
-              }}
-              onFocusActiveCall={() => setCallMinimized(false)}
-              onOpenRoomChat={(roomKind, roomId) => {
-                setJumpToDiscussionRoom({
-                  kind: roomKind,
-                  id: roomId,
-                  nonce: Date.now(),
-                });
-                handleSelectTab("discussions");
-              }}
-              onBack={() => handleSelectTab("issue")}
-              onOpenAuth={handleOpenAuth}
             />
           ) : activeTab === "progress" ? (
             <ProgressDashboard

@@ -11,7 +11,6 @@ import {
   BellOff,
   Bookmark,
   BookOpenText,
-  Calendar,
   CalendarClock,
   Camera,
   Check,
@@ -47,10 +46,6 @@ import {
   Paperclip,
   Pause,
   Pencil,
-  Phone,
-  PhoneIncoming,
-  PhoneMissed,
-  PhoneOutgoing,
   Pin,
   PinOff,
   Play,
@@ -76,7 +71,6 @@ import {
   Clock,
   Share2,
   Users,
-  Video,
   X,
 } from "lucide-react";
 import {
@@ -107,7 +101,6 @@ import {
   sendDiscussionReply,
   sendPrivateReply,
   setPinnedRoomMessage,
-  subscribeCallRoomPeers,
   subscribeChamberMessages,
   subscribeChamberRooms,
   subscribeDiscussionMessages,
@@ -157,7 +150,6 @@ import { extractLegalCitations } from "../utils/legalCitations";
 import { formatLastSeenLabel, isUserCurrentlyOnline } from "../utils/presence";
 import { WhatsAppFormattedText } from "../utils/whatsappFormat";
 import { ChamberMemberDesk } from "./ChamberMemberDesk";
-import { CallPeerInfo } from "./DiscussionCallPanel";
 import { ConfirmDeletionDialog } from "./ConfirmDeletionDialog";
 import {
   ContactPickerModal,
@@ -175,10 +167,6 @@ import {
   ScheduledMessageItem,
   ScheduledMessagesModal,
 } from "./ScheduledMessagesModal";
-import {
-  ScheduleCallModal,
-  ScheduleCallRoomOption,
-} from "./ScheduleCallModal";
 import { VoiceNotePlayer } from "./VoiceNotePlayer";
 import {
   EditedMediaOutputItem,
@@ -402,15 +390,6 @@ function ResolvedDiscussionVideo({
   );
 }
 
-export interface ActiveCallSession {
-  roomId: string;
-  roomKind: "public" | "private" | "chamber";
-  roomTitle: string;
-  mode: "audio" | "video";
-  isLargeGroupVoiceChat?: boolean;
-  targetUids?: string[];
-}
-
 interface DiscussionsViewProps {
   profile: StudentProfile | null;
   articles?: JournalArticle[];
@@ -421,10 +400,6 @@ interface DiscussionsViewProps {
     id: string;
     nonce: number;
   } | null;
-  activeCall?: ActiveCallSession | null;
-  onStartCall?: (call: ActiveCallSession) => void;
-  onFocusActiveCall?: () => void;
-  onViewedRoomChange?: (roomId: string | null) => void;
   onOpenArticle?: (articleId: string, quoteSnippet?: string) => void;
   onBack: () => void;
   onOpenAuth: (mode: "login" | "signup") => void;
@@ -494,33 +469,6 @@ type ActiveRoomSelection =
 
 type RailFilterMode = "all" | "unread";
 
-interface CallHistoryEntry {
-  id: string;
-  roomKind: "private" | "public" | "chamber";
-  roomId: string;
-  roomTitle: string;
-  mode: "audio" | "video";
-  direction: "outgoing" | "incoming" | "missed";
-  statusLabel: string;
-  createdAtMs: number;
-}
-
-interface ScheduledCallEntry {
-  callId: string;
-  roomKind: "private" | "public" | "chamber";
-  roomId: string;
-  roomTitle: string;
-  title: string;
-  description?: string;
-  mode: "audio" | "video";
-  startsAtMs: number;
-  endsAtMs: number;
-  dateLabel: string;
-  timeRangeLabel: string;
-  organizerUid: string;
-  organizerName: string;
-}
-
 interface CustomStickerItem {
   id: string;
   name: string;
@@ -542,8 +490,6 @@ interface CachedRoomMsgEntry {
 }
 
 const ARCHIVED_CHATS_STORAGE_KEY = "tjr_archived_chats_v1";
-const CALL_HISTORY_STORAGE_KEY = "tjr_call_history_v1";
-const SCHEDULED_CALLS_STORAGE_KEY = "tjr_scheduled_calls_v1";
 const CUSTOM_STICKERS_STORAGE_KEY = "tjr_custom_stickers_v1";
 const ROOM_MSG_CACHE_STORAGE_KEY = "tjr_room_msg_cache_v1";
 const CHAT_DRAFTS_STORAGE_KEY = "tjr_chat_drafts_v1";
@@ -930,10 +876,6 @@ export function DiscussionsView({
   initialThreadId,
   initialPrivateChatId,
   jumpToRoom,
-  activeCall,
-  onStartCall,
-  onFocusActiveCall,
-  onViewedRoomChange,
   onOpenArticle,
   onBack,
   onOpenAuth,
@@ -965,7 +907,6 @@ export function DiscussionsView({
   const [memberDirectory, setMemberDirectory] = useState<MemberDirectoryEntry[]>([]);
   const [presenceNowTick, setPresenceNowTick] = useState<number>(() => Date.now());
 
-  const [railSection] = useState<"chats" | "calls">("chats");
   const [railFilter, setRailFilter] = useState<RailFilterMode>("all");
   const [showArchivedRail, setShowArchivedRail] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
@@ -1210,20 +1151,9 @@ export function DiscussionsView({
   } | null>(null);
   const [lightboxMsgId, setLightboxMsgId] = useState<string | null>(null);
   const [shareHistoryOnAdd, setShareHistoryOnAdd] = useState(false);
-  const [selectedCallId, setSelectedCallId] = useState<string | null>(null);
-  const [selectedScheduledId, setSelectedScheduledId] = useState<string | null>(null);
   const [clearingChat, setClearingChat] = useState(false);
   const [composerPlusOpen, setComposerPlusOpen] = useState(false);
   const [forwardSelectedTargets, setForwardSelectedTargets] = useState<ActiveRoomSelection[]>([]);
-  const [callHistory, setCallHistory] = useState<CallHistoryEntry[]>(() => {
-    try {
-      const raw = localStorage.getItem(CALL_HISTORY_STORAGE_KEY);
-      const parsed = raw ? JSON.parse(raw) : [];
-      return Array.isArray(parsed) ? (parsed as CallHistoryEntry[]) : [];
-    } catch {
-      return [];
-    }
-  });
   const [mediaEditorState, setMediaEditorState] = useState<{
     open: boolean;
     files?: File[];
@@ -1236,69 +1166,6 @@ export function DiscussionsView({
     textBody?: string;
     senderName: string;
   } | null>(null);
-  const [callDialerOpen, setCallDialerOpen] = useState(false);
-  const [callDialerMode, setCallDialerMode] = useState<"audio" | "video">("audio");
-  const [scheduledCalls, setScheduledCalls] = useState<ScheduledCallEntry[]>(() => {
-    try {
-      const raw = localStorage.getItem(SCHEDULED_CALLS_STORAGE_KEY);
-      const parsed = raw ? JSON.parse(raw) : [];
-      return Array.isArray(parsed) ? (parsed as ScheduledCallEntry[]) : [];
-    } catch {
-      return [];
-    }
-  });
-  const [scheduleCallModalOpen, setScheduleCallModalOpen] = useState(false);
-  const [scheduleCallInitialRoomKey, setScheduleCallInitialRoomKey] = useState<string | undefined>(undefined);
-
-  const scheduleRoomOptions = useMemo<ScheduleCallRoomOption[]>(() => {
-    const opts: ScheduleCallRoomOption[] = [];
-    for (const c of privateChats) {
-      opts.push({
-        kind: "private",
-        id: c.id,
-        label: c.title,
-        roomTitle: c.title,
-      });
-    }
-    if (profile?.role === "founder" || profile?.role === "member") {
-      for (const r of chamberRooms) {
-        if (
-          r.id === DEFAULT_CHAMBER_ROOM_ID ||
-          r.creatorUid === profile.uid ||
-          r.adminUids?.includes(profile.uid) ||
-          r.participantUids?.includes(profile.uid)
-        ) {
-          opts.push({
-            kind: "chamber",
-            id: r.id,
-            label: r.title,
-            roomTitle: r.title,
-          });
-        }
-      }
-    }
-    for (const t of threads) {
-      opts.push({
-        kind: "public",
-        id: t.id,
-        label: t.title,
-        roomTitle: t.title,
-      });
-    }
-    return opts;
-  }, [privateChats, chamberRooms, profile?.role, threads]);
-
-  const upsertScheduledCall = (entry: ScheduledCallEntry) => {
-    setScheduledCalls((prev) => {
-      const next = [entry, ...prev.filter((c) => c.callId !== entry.callId)]
-        .sort((a, b) => a.startsAtMs - b.startsAtMs)
-        .slice(0, 40);
-      try {
-        localStorage.setItem(SCHEDULED_CALLS_STORAGE_KEY, JSON.stringify(next));
-      } catch {}
-      return next;
-    });
-  };
   const [roomMsgCache, setRoomMsgCache] = useState<
     Record<string, CachedRoomMsgEntry[]>
   >(() => {
@@ -1511,16 +1378,6 @@ export function DiscussionsView({
     });
   };
 
-  const recordCallHistoryEntry = (entry: CallHistoryEntry) => {
-    setCallHistory((prev) => {
-      const next = [entry, ...prev.filter((item) => item.id !== entry.id)].slice(0, 60);
-      try {
-        localStorage.setItem(CALL_HISTORY_STORAGE_KEY, JSON.stringify(next));
-      } catch {}
-      return next;
-    });
-  };
-
   const isRoomUnread = (
     kind: "private" | "public" | "chamber",
     id: string,
@@ -1533,9 +1390,6 @@ export function DiscussionsView({
     const seenAt = lastReadByRoom[`${kind}:${id}`] ?? 0;
     return updatedAtMs > seenAt + 1500;
   };
-
-  // Live room call peer presence banner
-  const [roomCallPeers, setRoomCallPeers] = useState<CallPeerInfo[]>([]);
 
   // Public Topic Creation modal
   const [createOpen, setCreateOpen] = useState(false);
@@ -1935,10 +1789,6 @@ export function DiscussionsView({
   const activeRoomId = activeRoom?.id ?? null;
   const activeRoomKind = activeRoom?.kind ?? null;
 
-  useEffect(() => {
-    onViewedRoomChange?.(activeRoomId);
-  }, [activeRoomId, onViewedRoomChange]);
-
   // Subscribe to real-time messages for the active public, private, or chamber chat
   useEffect(() => {
     if (!profile?.uid || !activeRoomId || !activeRoomKind) {
@@ -2088,47 +1938,9 @@ export function DiscussionsView({
         uid: profile.uid,
       });
     }
+  }, [messages, profile?.uid, activeRoomId, activeRoomKind, memberMap]);
 
-    // Sync any incoming scheduled call invites in the active conversation to Calls -> Upcoming
-    for (const m of messages) {
-      for (const att of m.attachments || []) {
-        if (att.kind === "call" && att.scheduledCallMeta) {
-          const sc = att.scheduledCallMeta;
-          setScheduledCalls((prev) => {
-            if (prev.some((x) => x.callId === sc.callId)) return prev;
-            const entry: ScheduledCallEntry = {
-              callId: sc.callId,
-              roomKind: activeRoomKind,
-              roomId: activeRoomId,
-              roomTitle:
-                privateChats.find((c) => c.id === activeRoomId)?.title ||
-                chamberRooms.find((r) => r.id === activeRoomId)?.title ||
-                threads.find((t) => t.id === activeRoomId)?.title ||
-                sc.title,
-              title: sc.title,
-              ...(sc.description ? { description: sc.description } : {}),
-              mode: sc.mode,
-              startsAtMs: sc.startsAtMs,
-              endsAtMs: sc.endsAtMs,
-              dateLabel: sc.dateLabel,
-              timeRangeLabel: sc.timeRangeLabel,
-              organizerUid: sc.organizerUid,
-              organizerName: sc.organizerName,
-            };
-            const next = [entry, ...prev]
-              .sort((a, b) => a.startsAtMs - b.startsAtMs)
-              .slice(0, 40);
-            try {
-              localStorage.setItem(SCHEDULED_CALLS_STORAGE_KEY, JSON.stringify(next));
-            } catch {}
-            return next;
-          });
-        }
-      }
-    }
-  }, [messages, profile?.uid, activeRoomId, activeRoomKind, memberMap, privateChats, chamberRooms, threads]);
-
-  // Reset transient per-room composer state, restore saved draft & watch live call peers for the selected room
+  // Reset transient per-room composer state & restore saved draft for the selected room
   useEffect(() => {
     const rKey =
       activeRoomKind && activeRoomId ? `${activeRoomKind}:${activeRoomId}` : null;
@@ -2140,7 +1952,6 @@ export function DiscussionsView({
     }
     setComposerStance(null);
     setPendingAttachments([]);
-    setRoomCallPeers([]);
     setReplyingTo(null);
     setEditingMsgId(null);
     setEditingText("");
@@ -2200,40 +2011,6 @@ export function DiscussionsView({
       setVoiceState("idle");
       setVoiceSeconds(0);
     }
-    if (!profile?.uid || !activeRoomId) {
-      setRoomCallPeers([]);
-      return;
-    }
-
-    let active = true;
-    const unsubPeers = subscribeCallRoomPeers(
-      activeRoomId,
-      (peers) => {
-        if (!active) return;
-        setRoomCallPeers(
-          peers.map((p) => ({
-            peerId: p.peerId,
-            uid: p.uid,
-            displayName: p.displayName,
-            track: p.track,
-            country: p.country,
-            mode: p.mode,
-            muted: p.muted,
-            videoOff: p.videoOff,
-            p2pPeers: p.p2pPeers,
-          }))
-        );
-      },
-      (err) => {
-        console.warn("Room call peers listener error:", err.message);
-        if (active) setRoomCallPeers([]);
-      }
-    );
-
-    return () => {
-      active = false;
-      unsubPeers();
-    };
   }, [profile?.uid, activeRoomId, activeRoomKind]);
 
   // Auto-save unsent message draft per room
@@ -2873,131 +2650,6 @@ export function DiscussionsView({
       } catch {}
       return next;
     });
-  };
-
-  const getRingTargetUidsForChamberRoom = (room: ChamberRoomThread): string[] => {
-    if (!profile) return [];
-    if (room.id === DEFAULT_CHAMBER_ROOM_ID) {
-      return memberDirectory
-        .filter(
-          (m) =>
-            m.uid !== profile.uid &&
-            (m.role === "founder" || m.role === "member")
-        )
-        .sort((a, b) => Number(Boolean(b.isOnline)) - Number(Boolean(a.isOnline)))
-        .map((m) => m.uid);
-    }
-    const uidSet = new Set<string>();
-    if (room.creatorUid && room.creatorUid !== profile.uid) {
-      uidSet.add(room.creatorUid);
-    }
-    for (const u of room.adminUids ?? []) {
-      if (u && u !== profile.uid) uidSet.add(u);
-    }
-    for (const u of room.participantUids ?? []) {
-      if (u && u !== profile.uid) uidSet.add(u);
-    }
-    for (const p of room.participants ?? []) {
-      if (p.uid && p.uid !== profile.uid) uidSet.add(p.uid);
-    }
-    return Array.from(uidSet);
-  };
-
-  const getRingTargetUidsForActiveRoom = (): string[] => {
-    if (!profile || !activeRoom) return [];
-    if (activeRoom.kind === "private" && activePrivateChat) {
-      return Array.from(
-        new Set(
-          [
-            ...(activePrivateChat.participantUids ?? []),
-            ...activePrivateChat.participants.map((p) => p.uid),
-          ].filter((u) => Boolean(u) && u !== profile.uid)
-        )
-      );
-    }
-    if (activeRoom.kind === "chamber") {
-      if (activeChamberRoom && activeChamberRoom.id !== DEFAULT_CHAMBER_ROOM_ID) {
-        return getRingTargetUidsForChamberRoom(activeChamberRoom);
-      }
-      return memberDirectory
-        .filter(
-          (m) =>
-            m.uid !== profile.uid &&
-            (m.role === "founder" || m.role === "member")
-        )
-        .sort((a, b) => Number(Boolean(b.isOnline)) - Number(Boolean(a.isOnline)))
-        .map((m) => m.uid);
-    }
-    // Public topic room: notify creator, active recent posters, and online directory members
-    const uidSet = new Set<string>();
-    if (activeThread?.creatorUid && activeThread.creatorUid !== profile.uid) {
-      uidSet.add(activeThread.creatorUid);
-    }
-    for (let i = messages.length - 1; i >= 0; i--) {
-      const senderUid = messages[i]?.senderUid;
-      if (senderUid && senderUid !== profile.uid) {
-        uidSet.add(senderUid);
-      }
-    }
-    const sortedMembers = [...memberDirectory].sort(
-      (a, b) => Number(Boolean(b.isOnline)) - Number(Boolean(a.isOnline))
-    );
-    for (const m of sortedMembers) {
-      if (m.uid && m.uid !== profile.uid) uidSet.add(m.uid);
-    }
-    return Array.from(uidSet);
-  };
-
-  const launchCallAndPostLog = (
-    mode: "audio" | "video",
-    isLargeGroupVoiceChat: boolean,
-    titleOverride?: string
-  ) => {
-    if (!profile || !activeRoom) return;
-    const resolvedTitle = titleOverride || activeRoom.id;
-    const targetUids = getRingTargetUidsForActiveRoom();
-    recordCallHistoryEntry({
-      id: `call-${Date.now()}`,
-      roomKind: activeRoom.kind,
-      roomId: activeRoom.id,
-      roomTitle: resolvedTitle,
-      mode,
-      direction: "outgoing",
-      statusLabel: isLargeGroupVoiceChat
-        ? "Voice chat started"
-        : mode === "video"
-          ? "Video call"
-          : "Voice call",
-      createdAtMs: Date.now(),
-    });
-    onStartCall?.({
-      roomId: activeRoom.id,
-      roomKind: activeRoom.kind,
-      roomTitle: resolvedTitle,
-      mode,
-      isLargeGroupVoiceChat,
-      targetUids,
-    });
-    if (roomCallPeers.length === 0) {
-      const callLabel = isLargeGroupVoiceChat
-        ? "Voice chat"
-        : mode === "video"
-          ? "Video call"
-          : "Voice call";
-      void sendMessageToActiveRoom({
-        body: "",
-        attachments: [
-          {
-            id: `call-${Date.now()}`,
-            name: callLabel,
-            mimeType: mode === "video" ? "call/video" : "call/audio",
-            size: 0,
-            kind: "call",
-            url: `call://${activeRoom.id}`,
-          },
-        ],
-      }).catch(() => {});
-    }
   };
 
   const openMemberProfile = (fallback: {
@@ -4038,7 +3690,7 @@ export function DiscussionsView({
   const isMessageEditable = (msg: DiscussionMessage): boolean => {
     if (!profile || msg.senderUid !== profile.uid) return false;
     if (msg.viewOnce || msg.attachments?.some((a) => a.viewOnce)) return false;
-    if (msg.attachments?.some((a) => a.kind === "call" || a.kind === "poll")) {
+    if (msg.attachments?.some((a) => a.kind === "poll")) {
       return false;
     }
     const isPureSticker =
@@ -4864,50 +4516,6 @@ export function DiscussionsView({
     discussionSettings.showOnlineStatus,
   ]);
 
-  const chamberEligibleCount = useMemo(
-    () =>
-      memberDirectory.filter(
-        (m) => m.role === "founder" || m.role === "member"
-      ).length,
-    [memberDirectory]
-  );
-
-  const isTargetRoomVoiceChatOnly = (
-    kind: "private" | "public" | "chamber",
-    id: string
-  ): boolean => {
-    if (kind === "public") return true;
-    if (kind === "chamber") {
-      if (id === DEFAULT_CHAMBER_ROOM_ID) return chamberEligibleCount > 20;
-      const room = visibleChamberRooms.find((r) => r.id === id);
-      const count = room?.participantUids?.length ?? room?.participants?.length ?? 1;
-      return count > 20;
-    }
-    const chat = privateChats.find((c) => c.id === id);
-    return Boolean(chat && chat.kind === "group" && chat.participants.length > 20);
-  };
-
-  const isVoiceChatOnlyRoom = useMemo(() => {
-    if (!activeRoom) return false;
-    if (activeRoom.kind === "public") return true;
-    if (activeRoom.kind === "chamber") {
-      if (activeRoom.id === DEFAULT_CHAMBER_ROOM_ID) {
-        return chamberEligibleCount > 20;
-      }
-      return chamberParticipantsList.length > 20;
-    }
-    return Boolean(
-      activePrivateChat &&
-        activePrivateChat.kind === "group" &&
-        activePrivateChat.participants.length > 20
-    );
-  }, [
-    activeRoom,
-    activePrivateChat,
-    chamberEligibleCount,
-    chamberParticipantsList.length,
-  ]);
-
   const activePinnedMessage =
     activePrivateChat?.pinnedMessage ??
     activeChamberRoom?.pinnedMessage ??
@@ -5089,6 +4697,14 @@ export function DiscussionsView({
 
     return messages.filter((msg) => {
       if (msg.hiddenForUids?.includes(profile.uid)) return false;
+      if (
+        !msg.body?.trim() &&
+        (!msg.attachments || msg.attachments.length === 0) &&
+        !msg.replyTo &&
+        !msg.viewOnce
+      ) {
+        return false;
+      }
 
       if (chatDateFilter === "today") {
         if (new Date(msg.createdAtMs).toDateString() !== todayStr) return false;
@@ -6554,9 +6170,9 @@ export function DiscussionsView({
                     </h2>
                     <p className="text-xs sm:text-sm text-neutral-400 leading-relaxed">
                       Select a conversation on the left to chat with peers via
-                      text, voice notes, pictures, files, polls, or live audio &amp;
-                      video calls. Private discussions work without a topic; public
-                      seminars open around a legal topic.
+                      text, voice notes, pictures, files, polls, or case citations.
+                      Private discussions work without a topic; public seminars
+                      open around a legal topic.
                     </p>
                   </div>
                   <div className="flex flex-wrap items-center justify-center gap-2.5">
@@ -6988,11 +6604,6 @@ export function DiscussionsView({
                           </h1>
                         </div>
                         <p className="text-[11px] text-neutral-300 truncate">
-                          {roomCallPeers.length > 0 ? (
-                            <span className="text-white font-semibold">
-                              {roomCallPeers.length} in live call ·{" "}
-                            </span>
-                          ) : null}
                           <span
                             className={
                               activeHeaderInfo.isPeerOnline
@@ -7007,95 +6618,6 @@ export function DiscussionsView({
                     </div>
 
                     <div className="flex items-center gap-1 sm:gap-1.5 shrink-0 relative">
-                      {isVoiceChatOnlyRoom ? (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (activeCall?.roomId === activeRoom.id) {
-                              onFocusActiveCall?.();
-                            } else {
-                              launchCallAndPostLog(
-                                "audio",
-                                true,
-                                activeHeaderInfo.title
-                              );
-                            }
-                          }}
-                          aria-label="Voice Chat"
-                          title={
-                            activeCall?.roomId === activeRoom.id
-                              ? "Return to active voice chat"
-                              : "Voice Chat"
-                          }
-                          className={`relative w-8 h-8 sm:w-9 sm:h-9 rounded-full inline-flex items-center justify-center cursor-pointer transition-colors ${
-                            activeCall?.roomId === activeRoom.id
-                              ? "bg-white text-black"
-                              : "text-neutral-300 hover:bg-neutral-800 hover:text-white"
-                          }`}
-                        >
-                          <AudioLines className="w-4 h-4" />
-                        </button>
-                      ) : (
-                        <>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if (activeCall?.roomId === activeRoom.id) {
-                                onFocusActiveCall?.();
-                              } else {
-                                launchCallAndPostLog(
-                                  "video",
-                                  false,
-                                  activeHeaderInfo.title
-                                );
-                              }
-                            }}
-                            aria-label="Video Call"
-                            title={
-                              activeCall?.roomId === activeRoom.id
-                                ? "Return to active call"
-                                : "Video Call"
-                            }
-                            className={`relative w-8 h-8 sm:w-9 sm:h-9 rounded-full inline-flex items-center justify-center cursor-pointer transition-colors ${
-                              activeCall?.roomId === activeRoom.id &&
-                              activeCall.mode === "video"
-                                ? "bg-white text-black"
-                                : "text-neutral-300 hover:bg-neutral-800 hover:text-white"
-                            }`}
-                          >
-                            <Video className="w-4 h-4" />
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if (activeCall?.roomId === activeRoom.id) {
-                                onFocusActiveCall?.();
-                              } else {
-                                launchCallAndPostLog(
-                                  "audio",
-                                  false,
-                                  activeHeaderInfo.title
-                                );
-                              }
-                            }}
-                            aria-label="Voice Call"
-                            title={
-                              activeCall?.roomId === activeRoom.id
-                                ? "Return to active call"
-                                : "Voice Call"
-                            }
-                            className={`relative w-8 h-8 sm:w-9 sm:h-9 rounded-full inline-flex items-center justify-center cursor-pointer transition-colors ${
-                              activeCall?.roomId === activeRoom.id &&
-                              activeCall.mode === "audio"
-                                ? "bg-white text-black"
-                                : "text-neutral-300 hover:bg-neutral-800 hover:text-white"
-                            }`}
-                          >
-                            <Phone className="w-4 h-4" />
-                          </button>
-                        </>
-                      )}
 
                       {activeRoom?.kind === "chamber" && (
                         <button
@@ -7201,21 +6723,6 @@ export function DiscussionsView({
                                 <span>Member Desk</span>
                               </button>
                             )}
-                            <button
-                              type="button"
-                              role="menuitem"
-                              onClick={() => {
-                                setChatMenuOpen(false);
-                                setScheduleCallInitialRoomKey(
-                                  `${activeRoom.kind}:${activeRoom.id}`
-                                );
-                                setScheduleCallModalOpen(true);
-                              }}
-                              className="w-full text-left px-4 py-2.5 hover:bg-neutral-800 flex items-center gap-2.5 cursor-pointer"
-                            >
-                              <Calendar className="w-3.5 h-3.5 text-neutral-400" />
-                              <span>Schedule call</span>
-                            </button>
                             <button
                               type="button"
                               role="menuitem"
@@ -7789,68 +7296,6 @@ export function DiscussionsView({
                       </div>
                     );
                   })()}
-
-                  {/* Active Call Join Banner */}
-                  {roomCallPeers.length > 0 && activeCall?.roomId !== activeRoom.id && (
-                    <div className="px-4 py-2.5 bg-neutral-950 border-b border-neutral-800 flex flex-wrap items-center justify-between gap-2 text-xs shrink-0">
-                      {roomCallPeers.some((p) => p.uid === profile.uid) ? (
-                        <span className="font-medium text-neutral-200 inline-flex items-center gap-2">
-                          <AlertCircle className="w-4 h-4 text-white shrink-0" />
-                          <span>
-                            Your account is active in this call on another device.
-                          </span>
-                        </span>
-                      ) : (
-                        <>
-                          <span className="font-medium text-white inline-flex items-center gap-2">
-                            {isVoiceChatOnlyRoom ? (
-                              <AudioLines className="w-3.5 h-3.5 text-white shrink-0" />
-                            ) : (
-                              <Phone className="w-3.5 h-3.5 text-white shrink-0" />
-                            )}
-                            <span>
-                              Ongoing {isVoiceChatOnlyRoom ? "Voice Chat" : "call"} with{" "}
-                              {roomCallPeers.map((p) => p.displayName).join(", ")}
-                            </span>
-                          </span>
-                          <div className="flex items-center gap-2">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                onStartCall?.({
-                                  roomId: activeRoom.id,
-                                  roomKind: activeRoom.kind,
-                                  roomTitle: activeHeaderInfo.title,
-                                  mode: "audio",
-                                  isLargeGroupVoiceChat: isVoiceChatOnlyRoom,
-                                })
-                              }
-                              className="px-3 py-1 rounded-full border border-neutral-700 text-[11px] font-medium text-white hover:border-white cursor-pointer"
-                            >
-                              {isVoiceChatOnlyRoom ? "Join Voice Chat" : "Join Voice"}
-                            </button>
-                            {!isVoiceChatOnlyRoom && (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  onStartCall?.({
-                                    roomId: activeRoom.id,
-                                    roomKind: activeRoom.kind,
-                                    roomTitle: activeHeaderInfo.title,
-                                    mode: "video",
-                                    isLargeGroupVoiceChat: false,
-                                  })
-                                }
-                                className="px-3 py-1 rounded-full bg-white text-black text-[11px] font-semibold hover:bg-neutral-200 cursor-pointer"
-                              >
-                                Join Video
-                              </button>
-                            )}
-                          </div>
-                        </>
-                      )}
-                    </div>
-                  )}
 
                   {/* Messages Stream */}
                   <div
@@ -8500,121 +7945,6 @@ export function DiscussionsView({
                                               onOpenArticle?.(articleId, quoteSnippet)
                                             }
                                           />
-                                        ) : att.kind === "call" && att.scheduledCallMeta ? (
-                                          <div
-                                            key={att.id}
-                                            className={`w-full min-w-[235px] max-w-[300px] rounded-2xl border overflow-hidden ${
-                                              isOwn
-                                                ? "bg-neutral-900/95 border-neutral-700"
-                                                : "bg-black/70 border-neutral-800"
-                                            }`}
-                                          >
-                                            <div className="px-3.5 py-3 flex items-start gap-3">
-                                              <span className="w-10 h-10 rounded-full bg-neutral-800 border border-neutral-700 text-white flex items-center justify-center shrink-0 mt-0.5">
-                                                <Calendar className="w-4 h-4" />
-                                              </span>
-                                              <div className="min-w-0 flex-1 space-y-0.5">
-                                                <p className="text-sm font-semibold text-white truncate">
-                                                  {att.scheduledCallMeta.title}
-                                                </p>
-                                                <p className="text-[11px] text-neutral-300 truncate">
-                                                  {att.scheduledCallMeta.dateLabel} ·{" "}
-                                                  {att.scheduledCallMeta.timeRangeLabel}
-                                                </p>
-                                                <p className="text-[11px] text-neutral-400 truncate">
-                                                  {att.scheduledCallMeta.mode === "video"
-                                                    ? "TJR video call"
-                                                    : "TJR voice call"}
-                                                </p>
-                                              </div>
-                                            </div>
-                                            <div className="border-t border-neutral-800">
-                                              <button
-                                                type="button"
-                                                 onClick={() => {
-                                                   if (activeCall?.roomId === activeRoom.id) {
-                                                     onFocusActiveCall?.();
-                                                   } else {
-                                                     const voiceOnly = isVoiceChatOnlyRoom;
-                                                     onStartCall?.({
-                                                       roomId: activeRoom.id,
-                                                       roomKind: activeRoom.kind,
-                                                       roomTitle:
-                                                         att.scheduledCallMeta?.title ||
-                                                         activeHeaderInfo.title,
-                                                       mode: voiceOnly
-                                                         ? "audio"
-                                                         : att.scheduledCallMeta?.mode || "video",
-                                                       isLargeGroupVoiceChat: voiceOnly,
-                                                       targetUids: getRingTargetUidsForActiveRoom(),
-                                                     });
-                                                   }
-                                                 }}
-                                                 className="w-full py-2.5 text-center text-xs font-semibold text-white hover:bg-white/10 transition-colors cursor-pointer"
-                                               >
-                                                 {isVoiceChatOnlyRoom ? "Join voice chat" : "Join call"}
-                                               </button>
-                                             </div>
-                                           </div>
-                                         ) : att.kind === "call" ? (
-                                           <button
-                                             key={att.id}
-                                             type="button"
-                                             onClick={() => {
-                                               if (activeCall?.roomId === activeRoom.id) {
-                                                 onFocusActiveCall?.();
-                                               } else {
-                                                 const voiceOnly = isVoiceChatOnlyRoom;
-                                                 onStartCall?.({
-                                                   roomId: activeRoom.id,
-                                                   roomKind: activeRoom.kind,
-                                                   roomTitle: activeHeaderInfo.title,
-                                                   mode: voiceOnly
-                                                     ? "audio"
-                                                     : att.mimeType === "call/video"
-                                                       ? "video"
-                                                       : "audio",
-                                                   isLargeGroupVoiceChat: voiceOnly,
-                                                   targetUids: getRingTargetUidsForActiveRoom(),
-                                                 });
-                                               }
-                                             }}
-                                             className={`w-full min-w-[205px] max-w-[280px] flex items-center gap-3 px-3 py-2.5 rounded-2xl border transition-colors cursor-pointer text-left ${
-                                               isOwn
-                                                 ? "bg-neutral-900/90 border-neutral-700 hover:border-white"
-                                                 : "bg-black/55 border-neutral-800 hover:border-white/50"
-                                             }`}
-                                           >
-                                             <span
-                                               className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 ${
-                                                 att.name.toLowerCase().includes("missed")
-                                                   ? "bg-red-500/15 border border-red-500/30 text-red-400"
-                                                   : "bg-neutral-800 border border-neutral-700 text-white"
-                                               }`}
-                                             >
-                                               {isVoiceChatOnlyRoom ? (
-                                                 <AudioLines className="w-4 h-4" />
-                                               ) : att.mimeType === "call/video" ? (
-                                                 <Video className="w-4 h-4" />
-                                               ) : att.name.toLowerCase().includes("missed") ? (
-                                                 <PhoneMissed className="w-4 h-4" />
-                                               ) : isOwn ? (
-                                                 <PhoneOutgoing className="w-4 h-4" />
-                                               ) : (
-                                                 <PhoneIncoming className="w-4 h-4" />
-                                               )}
-                                             </span>
-                                            <div className="min-w-0 flex-1">
-                                              <p className="text-xs font-semibold text-white truncate">
-                                                {att.name}
-                                              </p>
-                                              <p className="text-[11px] text-neutral-400 truncate mt-0.5">
-                                                {att.name.toLowerCase().includes("missed")
-                                                  ? "Tap to call back"
-                                                  : "Tap to join or call back"}
-                                              </p>
-                                            </div>
-                                          </button>
                                         ) : att.viewOnce &&
                                           (att.kind === "image" ||
                                             att.kind === "video" ||
@@ -10025,20 +9355,6 @@ export function DiscussionsView({
                                   <CalendarClock className="w-3.5 h-3.5 text-neutral-300" />
                                   <span>Schedule Message</span>
                                 </button>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setComposerPlusOpen(false);
-                                    setScheduleCallInitialRoomKey(
-                                      `${activeRoom.kind}:${activeRoom.id}`
-                                    );
-                                    setScheduleCallModalOpen(true);
-                                  }}
-                                  className="w-full text-left px-4 py-2.5 hover:bg-neutral-800 flex items-center gap-2.5 cursor-pointer"
-                                >
-                                  <Calendar className="w-3.5 h-3.5 text-neutral-300" />
-                                  <span>Schedule Call</span>
-                                </button>
                               </div>
                             </>
                           )}
@@ -10935,224 +10251,6 @@ export function DiscussionsView({
         </div>
       )}
 
-      {/* Quick Call Dialer Modal (from Calls Tab) */}
-      {callDialerOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-xs"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Start Voice or Video Call"
-          onClick={() => setCallDialerOpen(false)}
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md bg-neutral-950 border border-neutral-800 rounded-2xl overflow-hidden shadow-2xl flex flex-col max-h-[82vh]"
-          >
-            <div className="px-4 py-3 bg-neutral-900 border-b border-neutral-800 flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <Phone className="w-4 h-4 text-white" />
-                <h2 className="text-sm font-semibold text-white">Start a Call</h2>
-              </div>
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => setCallDialerMode("audio")}
-                  className={`px-2.5 py-1 rounded-full text-[11px] font-medium cursor-pointer ${
-                    callDialerMode === "audio"
-                      ? "bg-white text-black font-semibold"
-                      : "bg-neutral-800 text-neutral-300"
-                  }`}
-                >
-                  Voice
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setCallDialerMode("video")}
-                  className={`px-2.5 py-1 rounded-full text-[11px] font-medium cursor-pointer ${
-                    callDialerMode === "video"
-                      ? "bg-white text-black font-semibold"
-                      : "bg-neutral-800 text-neutral-300"
-                  }`}
-                >
-                  Video
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setCallDialerOpen(false)}
-                  aria-label="Close call dialer"
-                  className="p-1.5 rounded-full text-neutral-400 hover:text-white cursor-pointer"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-            </div>
-            <div className="flex-1 overflow-y-auto divide-y divide-neutral-900">
-              {privateChats.map((chat) => {
-                const peer = profile ? getPrivatePeer(chat, profile.uid) : null;
-                const title =
-                  chat.kind === "dm" && peer
-                    ? memberMap[peer.uid]?.displayName || peer.displayName
-                    : chat.title;
-                const voiceOnly =
-                  chat.kind === "group" && chat.participants.length > 20;
-                const effMode = voiceOnly ? "audio" : callDialerMode;
-                return (
-                  <button
-                    key={`dial-priv-${chat.id}`}
-                    type="button"
-                    onClick={() => {
-                      setCallDialerOpen(false);
-                      setActiveRoom({ kind: "private", id: chat.id });
-                      recordCallHistoryEntry({
-                        id: `call-${Date.now()}`,
-                        roomKind: "private",
-                        roomId: chat.id,
-                        roomTitle: title,
-                        mode: effMode,
-                        direction: "outgoing",
-                        statusLabel: voiceOnly
-                          ? "Voice chat"
-                          : effMode === "video"
-                            ? "Video call"
-                            : "Voice call",
-                        createdAtMs: Date.now(),
-                      });
-                      onStartCall?.({
-                        roomId: chat.id,
-                        roomKind: "private",
-                        roomTitle: title,
-                        mode: effMode,
-                        isLargeGroupVoiceChat: voiceOnly,
-                        targetUids: Array.from(
-                          new Set(
-                            [
-                              ...(chat.participantUids ?? []),
-                              ...chat.participants.map((p) => p.uid),
-                            ].filter((u) => Boolean(u) && u !== profile?.uid)
-                          )
-                        ),
-                      });
-                    }}
-                    className="w-full px-4 py-3 flex items-center justify-between gap-3 hover:bg-neutral-900 text-left cursor-pointer"
-                  >
-                    <span className="text-sm text-white truncate">{title}</span>
-                    <span className="w-8 h-8 rounded-full bg-white text-black flex items-center justify-center shrink-0">
-                      {voiceOnly ? (
-                        <AudioLines className="w-4 h-4" />
-                      ) : effMode === "video" ? (
-                        <Video className="w-4 h-4" />
-                      ) : (
-                        <Phone className="w-4 h-4" />
-                      )}
-                    </span>
-                  </button>
-                );
-              })}
-              {visibleChamberRooms.map((room) => {
-                const voiceOnly =
-                  room.id === DEFAULT_CHAMBER_ROOM_ID
-                    ? chamberEligibleCount > 20
-                    : (room.participantUids?.length ?? room.participants?.length ?? 1) > 20;
-                const effMode = voiceOnly ? "audio" : callDialerMode;
-                return (
-                  <button
-                    key={`dial-ch-${room.id}`}
-                    type="button"
-                    onClick={() => {
-                      setCallDialerOpen(false);
-                      setActiveRoom({ kind: "chamber", id: room.id });
-                      recordCallHistoryEntry({
-                        id: `call-${Date.now()}`,
-                        roomKind: "chamber",
-                        roomId: room.id,
-                        roomTitle: room.title,
-                        mode: effMode,
-                        direction: "outgoing",
-                        statusLabel: voiceOnly
-                          ? "Voice chat"
-                          : effMode === "video"
-                            ? "Video call"
-                            : "Voice call",
-                        createdAtMs: Date.now(),
-                      });
-                      onStartCall?.({
-                        roomId: room.id,
-                        roomKind: "chamber",
-                        roomTitle: room.title,
-                        mode: effMode,
-                        isLargeGroupVoiceChat: voiceOnly,
-                        targetUids: getRingTargetUidsForChamberRoom(room),
-                      });
-                    }}
-                    className="w-full px-4 py-3 flex items-center justify-between gap-3 hover:bg-neutral-900 text-left cursor-pointer"
-                  >
-                    <span className="text-sm text-white truncate">{room.title}</span>
-                    <span className="w-8 h-8 rounded-full bg-white text-black flex items-center justify-center shrink-0">
-                      {voiceOnly ? (
-                        <AudioLines className="w-4 h-4" />
-                      ) : effMode === "video" ? (
-                        <Video className="w-4 h-4" />
-                      ) : (
-                        <Phone className="w-4 h-4" />
-                      )}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        </div>
-      )}
-
-      <ScheduleCallModal
-        open={Boolean(scheduleCallModalOpen && profile)}
-        defaultOrganizerName={profile?.displayName}
-        roomOptions={scheduleRoomOptions}
-        initialRoomKey={scheduleCallInitialRoomKey}
-        isRoomVoiceChatOnly={isTargetRoomVoiceChatOnly}
-        submitLabel="Schedule & Send"
-        onClose={() => setScheduleCallModalOpen(false)}
-        onSubmit={async (payload) => {
-          if (!profile) return;
-          const callId = `sc-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-          const scheduledMeta = {
-            callId,
-            title: payload.title,
-            ...(payload.description ? { description: payload.description } : {}),
-            mode: payload.mode,
-            startsAtMs: payload.startsAtMs,
-            endsAtMs: payload.endsAtMs,
-            dateLabel: payload.dateLabel,
-            timeRangeLabel: payload.timeRangeLabel,
-            organizerUid: profile.uid,
-            organizerName: profile.displayName || "Member",
-          };
-          const attachment: DiscussionAttachment = {
-            id: `call-${callId}`,
-            name: payload.title,
-            mimeType:
-              payload.mode === "video"
-                ? "call/scheduled-video"
-                : "call/scheduled-audio",
-            size: 0,
-            kind: "call",
-            url: `call://scheduled/${callId}`,
-            scheduledCallMeta: scheduledMeta,
-          };
-          upsertScheduledCall({
-            ...scheduledMeta,
-            roomKind: payload.roomKind,
-            roomId: payload.roomId,
-            roomTitle: payload.roomTitle,
-          });
-          await sendMessageToActiveRoom({
-            targetRoom: { kind: payload.roomKind, id: payload.roomId },
-            body: "",
-            attachments: [attachment],
-          });
-          setActiveRoom({ kind: payload.roomKind, id: payload.roomId });
-        }}
-      />
       {/* WhatsApp-Style Contact Info, Group Info & Discussion Settings Modal */}
       {settingsOpen && profile && (
         <div
@@ -11509,126 +10607,29 @@ export function DiscussionsView({
                       </div>
                     )}
 
-                    {/* 3 WhatsApp Action Tiles: Voice · Video · Search (DM) OR Voice chat · Share · Search (Group) */}
+                    {/* Action Tiles: Search (DM) OR Invite QR · Search (Group/Chamber) */}
                     {activeHeaderInfo.isDm ? (
-                      <div className="grid grid-cols-3 gap-3 w-full max-w-xs mt-5">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setSettingsOpen(false);
-                            launchCallAndPostLog("audio", false, activeHeaderInfo.title);
-                          }}
-                          className="flex flex-col items-center justify-center gap-1.5 py-3 px-2 rounded-2xl bg-neutral-900/90 border border-neutral-800 hover:border-neutral-600 text-white cursor-pointer transition-colors"
-                        >
-                          <Phone className="w-5 h-5" />
-                          <span className="text-[11px] font-medium text-neutral-200">
-                            Voice
-                          </span>
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setSettingsOpen(false);
-                            launchCallAndPostLog("video", false, activeHeaderInfo.title);
-                          }}
-                          className="flex flex-col items-center justify-center gap-1.5 py-3 px-2 rounded-2xl bg-neutral-900/90 border border-neutral-800 hover:border-neutral-600 text-white cursor-pointer transition-colors"
-                        >
-                          <Video className="w-5 h-5" />
-                          <span className="text-[11px] font-medium text-neutral-200">
-                            Video
-                          </span>
-                        </button>
-
+                      <div className="w-full max-w-xs mt-5">
                         <button
                           type="button"
                           onClick={() => {
                             setSettingsOpen(false);
                             setChatSearchOpen(true);
                           }}
-                          className="flex flex-col items-center justify-center gap-1.5 py-3 px-2 rounded-2xl bg-neutral-900/90 border border-neutral-800 hover:border-neutral-600 text-white cursor-pointer transition-colors"
+                          className="w-full flex items-center justify-center gap-2 py-3 px-4 rounded-2xl bg-neutral-900/90 border border-neutral-800 hover:border-neutral-600 text-white cursor-pointer transition-colors"
                         >
-                          <Search className="w-5 h-5" />
-                          <span className="text-[11px] font-medium text-neutral-200">
-                            Search
-                          </span>
-                        </button>
-                      </div>
-                    ) : isVoiceChatOnlyRoom ? (
-                      <div className="grid grid-cols-3 gap-3 w-full max-w-xs mt-5">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setSettingsOpen(false);
-                            launchCallAndPostLog("audio", true, activeHeaderInfo.title);
-                          }}
-                          className="flex flex-col items-center justify-center gap-1.5 py-3 px-2 rounded-2xl bg-neutral-900/90 border border-neutral-800 hover:border-neutral-600 text-white cursor-pointer transition-colors"
-                        >
-                          <AudioLines className="w-5 h-5" />
-                          <span className="text-[11px] font-medium text-neutral-200">
-                            Voice chat
-                          </span>
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => setQrInviteOpen(true)}
-                          className="flex flex-col items-center justify-center gap-1.5 py-3 px-2 rounded-2xl bg-neutral-900/90 border border-neutral-800 hover:border-neutral-600 text-white cursor-pointer transition-colors"
-                        >
-                          <QrCode className="w-5 h-5" />
-                          <span className="text-[11px] font-medium text-neutral-200">
-                            Invite QR
-                          </span>
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setSettingsOpen(false);
-                            setChatSearchOpen(true);
-                          }}
-                          className="flex flex-col items-center justify-center gap-1.5 py-3 px-2 rounded-2xl bg-neutral-900/90 border border-neutral-800 hover:border-neutral-600 text-white cursor-pointer transition-colors"
-                        >
-                          <Search className="w-5 h-5" />
-                          <span className="text-[11px] font-medium text-neutral-200">
-                            Search
+                          <Search className="w-4 h-4" />
+                          <span className="text-xs font-medium text-neutral-200">
+                            Search Messages
                           </span>
                         </button>
                       </div>
                     ) : (
-                      <div className="grid grid-cols-4 gap-2 w-full max-w-sm mt-5">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setSettingsOpen(false);
-                            launchCallAndPostLog("audio", false, activeHeaderInfo.title);
-                          }}
-                          className="flex flex-col items-center justify-center gap-1.5 py-3 px-1.5 rounded-2xl bg-neutral-900/90 border border-neutral-800 hover:border-neutral-600 text-white cursor-pointer transition-colors"
-                        >
-                          <Phone className="w-5 h-5" />
-                          <span className="text-[11px] font-medium text-neutral-200">
-                            Voice
-                          </span>
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setSettingsOpen(false);
-                            launchCallAndPostLog("video", false, activeHeaderInfo.title);
-                          }}
-                          className="flex flex-col items-center justify-center gap-1.5 py-3 px-1.5 rounded-2xl bg-neutral-900/90 border border-neutral-800 hover:border-neutral-600 text-white cursor-pointer transition-colors"
-                        >
-                          <Video className="w-5 h-5" />
-                          <span className="text-[11px] font-medium text-neutral-200">
-                            Video
-                          </span>
-                        </button>
-
+                      <div className="grid grid-cols-2 gap-3 w-full max-w-xs mt-5">
                         <button
                           type="button"
                           onClick={() => setQrInviteOpen(true)}
-                          className="flex flex-col items-center justify-center gap-1.5 py-3 px-1.5 rounded-2xl bg-neutral-900/90 border border-neutral-800 hover:border-neutral-600 text-white cursor-pointer transition-colors"
+                          className="flex flex-col items-center justify-center gap-1.5 py-3 px-2 rounded-2xl bg-neutral-900/90 border border-neutral-800 hover:border-neutral-600 text-white cursor-pointer transition-colors"
                         >
                           <QrCode className="w-5 h-5" />
                           <span className="text-[11px] font-medium text-neutral-200">
@@ -11642,7 +10643,7 @@ export function DiscussionsView({
                             setSettingsOpen(false);
                             setChatSearchOpen(true);
                           }}
-                          className="flex flex-col items-center justify-center gap-1.5 py-3 px-1.5 rounded-2xl bg-neutral-900/90 border border-neutral-800 hover:border-neutral-600 text-white cursor-pointer transition-colors"
+                          className="flex flex-col items-center justify-center gap-1.5 py-3 px-2 rounded-2xl bg-neutral-900/90 border border-neutral-800 hover:border-neutral-600 text-white cursor-pointer transition-colors"
                         >
                           <Search className="w-5 h-5" />
                           <span className="text-[11px] font-medium text-neutral-200">
@@ -11880,7 +10881,7 @@ export function DiscussionsView({
                             Encryption
                           </p>
                           <p className="text-xs text-neutral-400 mt-0.5 leading-relaxed">
-                            Messages and calls are protected under The Juris Review chamber network. Tap to verify.
+                            Messages are protected under The Juris Review chamber network. Tap to verify.
                           </p>
                         </div>
                       </button>
@@ -13645,7 +12646,7 @@ export function DiscussionsView({
                   <div className="p-3.5 rounded-xl bg-neutral-950 border border-neutral-800 flex items-start gap-2.5">
                     <Lock className="w-4 h-4 text-neutral-400 shrink-0 mt-0.5" />
                     <p className="text-[11px] text-neutral-400 leading-relaxed">
-                      Messages and audio calls are protected under The Juris Review verified chamber network. Access is restricted to confirmed members.
+                      Messages and discussions are protected under The Juris Review verified chamber network. Access is restricted to confirmed members.
                     </p>
                   </div>
 
