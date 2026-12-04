@@ -830,26 +830,6 @@ export function AuthView({
               </div>
             </div>
 
-            {!emailVerified && (
-              <div className="p-3.5 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-950 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
-                <span className="text-neutral-700 dark:text-neutral-300">
-                  Optional: check your inbox ({profile.email}) to verify your
-                  email for password recovery.
-                </span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    void onResendVerification().then(() =>
-                      setNotice("Verification email sent!")
-                    );
-                  }}
-                  className="font-semibold text-black dark:text-white underline shrink-0 cursor-pointer text-left"
-                >
-                  Resend verification email
-                </button>
-              </div>
-            )}
-
             <form onSubmit={handleProfileSave} className="space-y-5">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="space-y-1.5">

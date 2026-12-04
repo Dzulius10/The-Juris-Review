@@ -92,7 +92,7 @@ export function getAuthorProfile(
     name: clean || "TJR Contributor",
     roleBadge,
     affiliation: article?.affiliation?.trim() || "The Juris Review Contributor",
-    bio: `${clean || "This contributor"} writes for The Juris Review on ${subject}, bringing practical doctrinal analysis and chamber-ready commentary to law students and practitioners.`,
+    bio: `${clean || "This contributor"} writes for The Juris Review on ${subject}, sharing accessible insights and clear commentary for both legal professionals and everyday readers.`,
     focusAreas: [
       subject,
       ...(article?.column ? [article.column] : ["Legal Writing"]),

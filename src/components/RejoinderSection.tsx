@@ -72,8 +72,8 @@ export const RejoinderSection: React.FC<RejoinderSectionProps> = ({
     if (!title.trim() && !body.trim() && !linkedArticleId) return;
     const entry: RejoinderEntry = {
       id: `rej-${Date.now()}`,
-      title: title.trim() || "Reader Rejoinder",
-      authorName: authorName.trim() || "Subscriber Counsel",
+      title: title.trim() || "Reader Response",
+      authorName: authorName.trim() || "TJR Reader",
       body: body.trim(),
       ...(stance ? { stance } : {}),
       ...(linkedArticleId ? { linkedArticleId } : {}),
@@ -102,10 +102,10 @@ export const RejoinderSection: React.FC<RejoinderSectionProps> = ({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <p className="text-[11px] font-mono uppercase tracking-wider text-neutral-500 dark:text-neutral-400">
-            Scholarly Exchange
+            Reader Exchange
           </p>
           <h3 className="font-display text-lg font-semibold text-black dark:text-white mt-0.5">
-            Response &amp; Rejoinder Essays
+            Responses &amp; Counterpoints
           </h3>
         </div>
         <button
@@ -114,7 +114,7 @@ export const RejoinderSection: React.FC<RejoinderSectionProps> = ({
           className="min-h-[36px] px-3.5 py-1.5 rounded-full border border-neutral-300 dark:border-neutral-700 hover:border-black dark:hover:border-white text-xs font-semibold text-black dark:text-white inline-flex items-center gap-1.5 cursor-pointer"
         >
           <FilePlus2 className="w-3.5 h-3.5" />
-          <span>{composerOpen ? "Cancel" : "Write / Link Rejoinder"}</span>
+          <span>{composerOpen ? "Cancel" : "Write a Response"}</span>
         </button>
       </div>
 
@@ -151,28 +151,28 @@ export const RejoinderSection: React.FC<RejoinderSectionProps> = ({
               type="text"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
-              placeholder="Rejoinder title (e.g., Dissenting Note on Jurisdiction)"
+              placeholder="Response headline (e.g., Another perspective on this issue)"
               className="px-3 py-2 rounded-lg bg-neutral-50 dark:bg-neutral-950 border border-neutral-300 dark:border-neutral-800 text-xs text-black dark:text-white focus:outline-none focus:border-black dark:focus:border-white"
             />
             <input
               type="text"
               value={authorName}
               onChange={(e) => setAuthorName(e.target.value)}
-              placeholder="Author / contributor name"
+              placeholder="Your name"
               className="px-3 py-2 rounded-lg bg-neutral-50 dark:bg-neutral-950 border border-neutral-300 dark:border-neutral-800 text-xs text-black dark:text-white focus:outline-none focus:border-black dark:focus:border-white"
             />
           </div>
           {linkableArticles.length > 0 && (
             <div>
               <label className="block text-[10px] font-mono uppercase tracking-wider text-neutral-500 mb-1">
-                Link Existing Journal Essay (Optional)
+                Link Another Essay (Optional)
               </label>
               <select
                 value={linkedArticleId}
                 onChange={(e) => setLinkedArticleId(e.target.value)}
                 className="w-full px-3 py-2 rounded-lg bg-neutral-50 dark:bg-neutral-950 border border-neutral-300 dark:border-neutral-800 text-xs text-black dark:text-white focus:outline-none"
               >
-                <option value="">None (original note only)</option>
+                <option value="">None (standalone response)</option>
                 {linkableArticles.slice(0, 40).map((art) => (
                   <option key={art.id} value={art.id}>
                     {art.title} — {art.author}
@@ -185,7 +185,7 @@ export const RejoinderSection: React.FC<RejoinderSectionProps> = ({
             rows={3}
             value={body}
             onChange={(e) => setBody(e.target.value)}
-            placeholder="Write a brief rejoinder argument, doctrinal critique, or response…"
+            placeholder="Share your perspective, counterpoint, or question on this essay…"
             className="w-full px-3 py-2 rounded-lg bg-neutral-50 dark:bg-neutral-950 border border-neutral-300 dark:border-neutral-800 text-xs text-black dark:text-white focus:outline-none focus:border-black dark:focus:border-white resize-none"
           />
           <div className="flex justify-end">
@@ -193,7 +193,7 @@ export const RejoinderSection: React.FC<RejoinderSectionProps> = ({
               type="submit"
               className="min-h-[36px] px-4 py-1.5 rounded-full bg-black text-white dark:bg-white dark:text-black text-xs font-semibold hover:opacity-85 cursor-pointer"
             >
-              Publish Rejoinder
+              Post Response
             </button>
           </div>
         </form>
@@ -201,7 +201,7 @@ export const RejoinderSection: React.FC<RejoinderSectionProps> = ({
 
       {rejoinders.length === 0 ? (
         <p className="text-xs text-neutral-500 dark:text-neutral-400">
-          No rejoinders linked yet. Contribute a reply note or cross-reference another essay in the review.
+          No responses added yet. Share your perspective or link a related essay from The Juris Review.
         </p>
       ) : (
         <div className="space-y-3">

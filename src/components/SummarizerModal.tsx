@@ -179,10 +179,10 @@ export function SummarizerModal({
               className="font-display text-lg sm:text-xl font-semibold text-white inline-flex items-center gap-2"
             >
               <Scale className="w-5 h-5 shrink-0" />
-              <span>AI Legal Text Summarizer</span>
+              <span>AI Plain-English Summarizer</span>
             </h2>
             <p className="text-xs text-neutral-400">
-              Distill lengthy judgments, statutes, or articles into key points and legal arguments.
+              Turn long essays, contracts, policies, or court decisions into clear key takeaways.
             </p>
           </div>
           <button
@@ -246,7 +246,7 @@ export function SummarizerModal({
                   htmlFor="sum-text"
                   className="text-xs font-medium text-neutral-300"
                 >
-                  Lengthy Legal Text
+                  Paste Text or Document
                 </label>
                 <div className="flex items-center gap-2">
                   <input
@@ -275,7 +275,7 @@ export function SummarizerModal({
                 rows={6}
                 value={text}
                 onChange={(e) => setText(e.target.value)}
-                placeholder="Paste a court judgment, statutory provision, contract clause, or law review reading here..."
+                placeholder="Paste any essay, contract clause, policy document, statute, or court ruling here..."
                 className="w-full px-3.5 py-2.5 text-sm leading-relaxed bg-neutral-900 border border-neutral-700 rounded-xl text-white placeholder:text-neutral-500 focus:outline-none focus:border-white"
               />
             </div>
@@ -285,7 +285,7 @@ export function SummarizerModal({
                 type="text"
                 value={focus}
                 onChange={(e) => setFocus(e.target.value)}
-                placeholder="Optional focus (e.g. 'constitutional standing' or 'remedies')"
+                placeholder="Optional focus (e.g. 'everyday impact', 'cancellation fees', or 'remedies')"
                 aria-label="Optional summarization focus"
                 className="flex-1 px-3.5 min-h-[42px] text-sm bg-neutral-900 border border-neutral-700 rounded-xl text-white placeholder:text-neutral-500 focus:outline-none focus:border-white"
               />

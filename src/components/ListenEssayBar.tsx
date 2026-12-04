@@ -150,7 +150,7 @@ export const ListenEssayBar: React.FC<ListenEssayBarProps> = ({ article }) => {
           <p className="text-[11px] font-mono text-neutral-500 dark:text-neutral-400 tabular-nums">
             {playing
               ? `Passage ${chunkIndex + 1} of ${chunks.length} · ${progressPct}%`
-              : `~${article.readTimeMinutes} min narrated edition`}
+              : `Audio read-aloud · ~${article.readTimeMinutes} min`}
           </p>
         </div>
       </div>

@@ -83,7 +83,7 @@ const SUBJECT_OPTIONS: Array<Exclude<LegalSubject, "My Readings">> = [
 ];
 
 const FOUNDER_ORDER_PRESETS = [
-  "Any TJR Founder (Editorial Desk Review)",
+  "Any Editorial Founder (Fastest Review)",
   ...Array.from(BOOTSTRAP_FOUNDER_EMAILS).map(
     (email) => `Founder · ${email}`
   ),
@@ -340,7 +340,7 @@ export function PublishEssayModal({
                 ? "Published & Social Ready"
                 : isFounder
                   ? "Founder Direct Publishing"
-                  : "Submit Under Founder Order"}
+                  : "Open to Everyone"}
             </p>
             <h2
               id="publish-essay-title"
@@ -350,7 +350,7 @@ export function PublishEssayModal({
                 ? "Essay Published Live"
                 : isFounder
                   ? "Publish Essay to The Juris Review"
-                  : "Post Your Essay Under Any Founder’s Order"}
+                  : "Contribute an Essay to The Juris Review"}
             </h2>
           </div>
 
@@ -487,7 +487,7 @@ export function PublishEssayModal({
                             ) : (
                               <>
                                 <Clock className="w-3 h-3" />
-                                <span>Awaiting Founder Order</span>
+                                <span>In Editorial Review</span>
                               </>
                             )}
                           </span>
@@ -550,8 +550,8 @@ export function PublishEssayModal({
               <Crown className="w-4 h-4 shrink-0 mt-0.5 text-black dark:text-white" />
               <span>
                 {isFounder
-                  ? "As a verified Founder, essays you publish here go live immediately with uploadable pictures & videos and one-click distribution across all 7 TJR social pages."
-                  : "Anyone can post an essay with pictures & videos for editorial review. Choose any Founder’s order below — once approved, it publishes live and can be shared across TJR’s social media pages."}
+                  ? "As a verified Founder, essays you publish here go live immediately with uploadable pictures & videos and one-click sharing across all TJR social pages."
+                  : "Anyone — lawyers, students, founders, or everyday writers — can submit an essay with pictures or videos. Pick an editorial reviewer below; once approved, your essay publishes live for everyone to read."}
               </span>
             </div>
 
@@ -561,7 +561,7 @@ export function PublishEssayModal({
                   htmlFor="pub-founder-order"
                   className="block text-xs font-medium text-neutral-800 dark:text-neutral-200 mb-1"
                 >
-                  Submitting Under Order of Which Founder?
+                  Editorial Reviewer (Optional Preference)
                 </label>
                 <select
                   id="pub-founder-order"
@@ -593,7 +593,7 @@ export function PublishEssayModal({
                   maxLength={300}
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
-                  placeholder="e.g. Executive Power and Constitutional Restraint in Modern Jurisprudence"
+                  placeholder="e.g. Why Plain-English Contracts Protect Small Businesses"
                   className="w-full px-3.5 py-2 text-sm bg-white dark:bg-neutral-950 border border-neutral-300 dark:border-neutral-800 rounded-md text-black dark:text-white focus:outline-none focus:border-black dark:focus:border-white"
                 />
               </div>
@@ -603,7 +603,7 @@ export function PublishEssayModal({
                   htmlFor="pub-subtitle"
                   className="block text-xs font-medium text-neutral-800 dark:text-neutral-200 mb-1"
                 >
-                  Subtitle / Standfirst (Optional)
+                  Short Hook / Subtitle (Optional)
                 </label>
                 <input
                   id="pub-subtitle"
@@ -611,7 +611,7 @@ export function PublishEssayModal({
                   maxLength={300}
                   value={subtitle}
                   onChange={(e) => setSubtitle(e.target.value)}
-                  placeholder="A concise deck introducing the central thesis..."
+                  placeholder="A one-line summary introducing your main idea..."
                   className="w-full px-3.5 py-2 text-sm bg-white dark:bg-neutral-950 border border-neutral-300 dark:border-neutral-800 rounded-md text-black dark:text-white focus:outline-none focus:border-black dark:focus:border-white"
                 />
               </div>
@@ -630,7 +630,7 @@ export function PublishEssayModal({
                   maxLength={160}
                   value={author}
                   onChange={(e) => setAuthor(e.target.value)}
-                  placeholder="Writer's full name"
+                  placeholder="Your name or pen name"
                   className="w-full px-3.5 py-2 text-sm bg-white dark:bg-neutral-950 border border-neutral-300 dark:border-neutral-800 rounded-md text-black dark:text-white focus:outline-none focus:border-black dark:focus:border-white"
                 />
               </div>
@@ -640,7 +640,7 @@ export function PublishEssayModal({
                   htmlFor="pub-affiliation"
                   className="block text-xs font-medium text-neutral-800 dark:text-neutral-200 mb-1"
                 >
-                  Faculty / Chamber / Track *
+                  Role, Profession or Background *
                 </label>
                 <input
                   id="pub-affiliation"
@@ -649,7 +649,7 @@ export function PublishEssayModal({
                   maxLength={160}
                   value={affiliation}
                   onChange={(e) => setAffiliation(e.target.value)}
-                  placeholder="e.g. Faculty of Law · TJR Contributor"
+                  placeholder="e.g. Designer, Attorney, Student, Founder, or Reader"
                   className="w-full px-3.5 py-2 text-sm bg-white dark:bg-neutral-950 border border-neutral-300 dark:border-neutral-800 rounded-md text-black dark:text-white focus:outline-none focus:border-black dark:focus:border-white"
                 />
               </div>
@@ -728,7 +728,7 @@ export function PublishEssayModal({
                   htmlFor="pub-citation"
                   className="block text-xs font-medium text-neutral-800 dark:text-neutral-200 mb-1"
                 >
-                  Citation / Volume
+                  Edition or Reference Tag (Optional)
                 </label>
                 <input
                   id="pub-citation"
@@ -736,7 +736,7 @@ export function PublishEssayModal({
                   maxLength={200}
                   value={citation}
                   onChange={(e) => setCitation(e.target.value)}
-                  placeholder="e.g. 4 Juris Rev. 12 (2026)"
+                  placeholder="e.g. 4 Juris Rev. 12 (2026) or TJR Essay"
                   className="w-full px-3.5 py-2 text-sm font-mono bg-white dark:bg-neutral-950 border border-neutral-300 dark:border-neutral-800 rounded-md text-black dark:text-white focus:outline-none focus:border-black dark:focus:border-white"
                 />
               </div>
@@ -971,8 +971,7 @@ export function PublishEssayModal({
                   htmlFor="pub-abstract"
                   className="block text-xs font-medium text-neutral-800 dark:text-neutral-200 mb-1"
                 >
-                  Abstract / Summary (Optional — auto-extracted from opening if
-                  left blank)
+                  Quick Summary (Optional — auto-filled from your opening if left blank)
                 </label>
                 <textarea
                   id="pub-abstract"
@@ -980,7 +979,7 @@ export function PublishEssayModal({
                   maxLength={2000}
                   value={abstract}
                   onChange={(e) => setAbstract(e.target.value)}
-                  placeholder="Short overview shown on the editorial card..."
+                  placeholder="Two sentences summarizing what readers will learn..."
                   className="w-full px-3.5 py-2 text-sm bg-white dark:bg-neutral-950 border border-neutral-300 dark:border-neutral-800 rounded-md text-black dark:text-white focus:outline-none focus:border-black dark:focus:border-white"
                 />
               </div>
@@ -991,8 +990,7 @@ export function PublishEssayModal({
                     htmlFor="pub-body"
                     className="block text-xs font-medium text-neutral-800 dark:text-neutral-200"
                   >
-                    Full Essay Text * (Use headings like &ldquo;I.
-                    Introduction&rdquo; separated by blank lines)
+                    Essay Body * (Optional headings: use &ldquo;# Title&rdquo; or &ldquo;1. Title&rdquo; between paragraphs)
                   </label>
                   <label className="px-2.5 py-1 text-[11px] font-medium border border-neutral-300 dark:border-neutral-700 rounded-md text-neutral-800 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-900 cursor-pointer inline-flex items-center gap-1 shrink-0">
                     <Upload className="w-3 h-3" />
@@ -1013,7 +1011,7 @@ export function PublishEssayModal({
                   value={rawText}
                   onChange={(e) => setRawText(e.target.value)}
                   placeholder={
-                    "I. Introduction\n\nWrite or paste the full text of your essay here...\n\nII. Doctrinal Analysis\n\nSeparate paragraphs and headings with blank lines."
+                    "# Introduction\n\nWrite or paste your essay here in plain language or legal analysis...\n\n# Why This Matters\n\nLeave a blank line between headings and paragraphs."
                   }
                   className="w-full px-3.5 py-2.5 text-sm font-prose leading-relaxed bg-white dark:bg-neutral-950 border border-neutral-300 dark:border-neutral-800 rounded-md text-black dark:text-white focus:outline-none focus:border-black dark:focus:border-white"
                 />
@@ -1024,7 +1022,7 @@ export function PublishEssayModal({
                   htmlFor="pub-authorities"
                   className="block text-xs font-medium text-neutral-800 dark:text-neutral-200 mb-1"
                 >
-                  Authorities Cited / Footnotes (Optional — one citation per line; parsed into interactive footnotes)
+                  Sources, References or Cases (Optional — one per line)
                 </label>
                 <textarea
                   id="pub-authorities"
@@ -1033,7 +1031,7 @@ export function PublishEssayModal({
                   value={authoritiesCited}
                   onChange={(e) => setAuthoritiesCited(e.target.value)}
                   placeholder={
-                    "Marbury v. Madison, 5 U.S. (1 Cranch) 137 (1803) — Establishing judicial review of legislative acts.\n1999 Constitution of the Federal Republic of Nigeria, s. 36 — Right to fair hearing."
+                    "Consumer Rights Act, s. 14 — Protects buyers against unfair contract terms.\nSmith v. Jones (2024) — Key court ruling on workplace privacy."
                   }
                   className="w-full px-3.5 py-2 text-xs font-mono leading-relaxed bg-white dark:bg-neutral-950 border border-neutral-300 dark:border-neutral-800 rounded-md text-black dark:text-white focus:outline-none focus:border-black dark:focus:border-white"
                 />
@@ -1044,7 +1042,7 @@ export function PublishEssayModal({
                   htmlFor="pub-takeaway"
                   className="block text-xs font-medium text-neutral-800 dark:text-neutral-200 mb-1"
                 >
-                  Reader Takeaway / Key Note (Optional)
+                  In Plain English · One-Line Takeaway (Optional)
                 </label>
                 <input
                   id="pub-takeaway"
@@ -1052,7 +1050,7 @@ export function PublishEssayModal({
                   maxLength={2000}
                   value={syllabusTakeaway}
                   onChange={(e) => setSyllabusTakeaway(e.target.value)}
-                  placeholder="Key takeaway for readers exploring this essay..."
+                  placeholder="The main idea every reader should walk away with..."
                   className="w-full px-3.5 py-2 text-sm bg-white dark:bg-neutral-950 border border-neutral-300 dark:border-neutral-800 rounded-md text-black dark:text-white focus:outline-none focus:border-black dark:focus:border-white"
                 />
               </div>
@@ -1094,7 +1092,7 @@ export function PublishEssayModal({
                 ) : (
                   <>
                     <Send className="w-4 h-4" />
-                    <span>Submit for Founder Order</span>
+                    <span>Submit Essay for Review</span>
                   </>
                 )}
               </button>

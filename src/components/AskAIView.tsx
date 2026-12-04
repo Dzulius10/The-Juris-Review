@@ -169,7 +169,7 @@ export function AskAIView({
   const [pendingDeleteSession, setPendingDeleteSession] = useState<AiChatSession | null>(null);
 
   // Gemini capabilities & model settings
-  const [modelTier, setModelTier] = useState<AiModelTier>("gemini-3.1-flash-lite");
+  const [modelTier, setModelTier] = useState<AiModelTier>("gemini-4-hydrogen");
   const [useWebSearch, setUseWebSearch] = useState(false);
   const [deepThink, setDeepThink] = useState(false);
   const [conciseAnswers, setConciseAnswers] = useState(true);
@@ -804,7 +804,7 @@ export function AskAIView({
   const modelBadgeLabel = deepThink
     ? "Deep Think"
     : modelTier === "gemini-4-hydrogen"
-      ? "Pro"
+      ? "Hydrogen"
       : "Flash";
 
   const hasPromptInput =

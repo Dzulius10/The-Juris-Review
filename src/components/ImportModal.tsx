@@ -88,10 +88,10 @@ export function ImportModal({ isOpen, onClose, onImport }: ImportModalProps) {
               id="import-modal-title"
               className="font-display text-xl font-semibold text-black dark:text-white"
             >
-              Add Case, Statute, or Lecture Note
+              Add Article, Contract, Case, or Note
             </h2>
             <p className="text-xs text-neutral-600 dark:text-neutral-400 mt-0.5">
-              Turn your own study material into an interactive Juris Review reading with AI tools.
+              Open any reading or document in The Juris Review reader with plain-English AI help.
             </p>
           </div>
           <button
@@ -107,14 +107,13 @@ export function ImportModal({ isOpen, onClose, onImport }: ImportModalProps) {
         <form onSubmit={handleSubmit} className="p-6 space-y-4 overflow-y-auto">
           <div className="p-3.5 rounded-lg border border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-950 text-xs text-neutral-700 dark:text-neutral-300 space-y-1">
             <p className="font-semibold text-black dark:text-white">
-              What is this for?
+              What can you bring here?
             </p>
             <p className="leading-relaxed">
-              Paste any court judgment, statute excerpt, or class handout (or upload a{" "}
+              Paste any article, contract, policy terms, court decision, or study note (or upload a{" "}
               <span className="font-mono">.txt/.md</span> file). It saves to{" "}
               <span className="font-semibold text-black dark:text-white">My Readings</span>{" "}
-              so you can highlight passages for AI explanations, generate an IRAC brief,
-              practice quizzes, and print with a TJR watermark.
+              so you can listen, highlight, get plain-English explanations, or print cleanly.
             </p>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -198,17 +197,17 @@ export function ImportModal({ isOpen, onClose, onImport }: ImportModalProps) {
             >
               Reading Text
             </label>
-            <textarea
-              id="import-body"
-              rows={8}
-              value={rawText}
-              onChange={(e) => {
-                setRawText(e.target.value);
-                if (error) setError(null);
-              }}
-              placeholder="Paste the case opinion, statutory text, or essay paragraphs here..."
-              className="w-full px-3 py-2.5 text-sm font-prose leading-relaxed bg-white dark:bg-neutral-950 border border-neutral-300 dark:border-neutral-800 rounded-md text-black dark:text-white focus-visible:outline-2 focus-visible:outline-black dark:focus-visible:outline-white"
-            />
+              <textarea
+                id="import-body"
+                rows={8}
+                value={rawText}
+                onChange={(e) => {
+                  setRawText(e.target.value);
+                  if (error) setError(null);
+                }}
+                placeholder="Paste any essay, contract clause, policy text, or court decision here..."
+                className="w-full px-3 py-2.5 text-sm font-prose leading-relaxed bg-white dark:bg-neutral-950 border border-neutral-300 dark:border-neutral-800 rounded-md text-black dark:text-white focus-visible:outline-2 focus-visible:outline-black dark:focus-visible:outline-white"
+              />
           </div>
 
           {error && (

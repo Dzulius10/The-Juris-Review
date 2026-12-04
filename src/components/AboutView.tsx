@@ -54,14 +54,14 @@ export function AboutView({
   const functionsGuide: AppFunctionGuide[] = [
     {
       id: "essays",
-      eyebrow: "01 · Editorial Journal",
-      title: "Current Issue, Editorial Desks & Essay Reader",
+      eyebrow: "01 · Essays for Everyone",
+      title: "Current Issue, Editorial Desks & Plain-English Reader",
       description:
-        "Browse curated commentary across Guest Writers' Monday, Opinion Corner, Constitutional & Rights, Law, Tech & Practice, and Casebook & Notes. Open any piece in a distraction-free reader.",
+        "Browse thoughtful essays across Guest Writers' Monday, Opinion Corner, Constitutional & Rights, Law, Tech & Practice, and Casebook & Notes — written to be clear whether you are a lawyer or reading out of everyday curiosity.",
       highlights: [
-        "Highlight passages in real time and save private margin notes",
-        "Automatic reading-position resume, endorsements, saved shelf & queue",
-        "Focus mode, adjustable typography, and watermarked study printing",
+        "Open any essay for a plain-English takeaway, audio listen, and section outline",
+        "Highlight passages, tap any legal reference for a simple explanation, and save notes",
+        "Automatic reading-position resume, reading queue, and clean printing",
       ],
       actionLabel: "Browse Current Issue",
       icon: BookOpen,
@@ -69,18 +69,18 @@ export function AboutView({
     },
     {
       id: "publish",
-      eyebrow: "02 · Legal Authorship",
-      title: "Publish & Submit Essays",
+      eyebrow: "02 · Open Publishing",
+      title: "Publish & Contribute Essays",
       description:
-        "Contribute original legal analysis, case notes, and opinion commentary directly inside The Juris Review for fellow students and practitioners to read and discuss.",
+        "Share original essays, civic reflections, practical explainers, or legal analysis — whether you practice law or bring an everyday perspective.",
       highlights: [
         isFounder
           ? "Founders can publish directly to the Front Page and manage directives"
-          : "Members & readers can draft and submit commentary for editorial review",
-        "Attach structured sections, pull quotes, citations, and media",
-        "Forward any published essay straight into a Discussion or Chamber thread",
+          : "Anyone can draft and submit essays with photos or videos for editorial review",
+        "Simple editor with optional headings, key takeaways, sources, and media",
+        "Share any published essay straight into a Discussion thread",
       ],
-      actionLabel: isFounder ? "Publish an Essay" : "Open Essay Composer",
+      actionLabel: isFounder ? "Publish an Essay" : "Write an Essay",
       icon: Scale,
       onTrigger: onOpenPublishEssay,
     },
@@ -149,23 +149,23 @@ export function AboutView({
   const desks = [
     {
       name: "Guest Writers' Monday",
-      summary: "Invited essays from law students, researchers, and practitioners.",
+      summary: "Invited and open essays from everyday writers, students, researchers, and practitioners.",
     },
     {
       name: "Opinion Corner",
-      summary: "Sharp, principled takes on unfolding legal and civic debates.",
+      summary: "Sharp, accessible viewpoints on unfolding legal, civic, and everyday debates.",
     },
     {
       name: "Constitutional & Rights",
-      summary: "Public law, judicial review, federalism, and fundamental rights.",
+      summary: "Public law, judicial review, federalism, and fundamental rights explained clearly.",
     },
     {
       name: "Law, Tech & Practice",
-      summary: "AI regulation, digital privacy, commercial practice, and legal innovation.",
+      summary: "AI regulation, digital privacy, commercial practice, and modern rules in daily life.",
     },
     {
       name: "Casebook & Notes",
-      summary: "Structured case commentary, exam prep notes, and statutory breakdowns.",
+      summary: "Landmark decisions, key breakdowns, and clear guides to complex legal topics.",
     },
   ];
 
@@ -222,7 +222,7 @@ export function AboutView({
               About The Juris Review
             </p>
             <h1 className="font-display text-3xl sm:text-4xl lg:text-5xl font-semibold tracking-tight text-white leading-[1.1] text-balance">
-              Legal Journalism, Active Study &amp; Peer Counsel in One Desk.
+              Law, Public Thought &amp; Everyday Clarity in One Place.
             </h1>
             <p className="text-xs sm:text-sm text-neutral-300 font-serif italic pt-1">
               Where the conversation becomes literature. | Dissecting the law, one publication at a time. | An annex of The Learned Conversation
@@ -231,12 +231,11 @@ export function AboutView({
         </div>
 
         <p className="text-sm sm:text-base text-neutral-300 leading-relaxed max-w-3xl">
-          The Juris Review is an open legal review and collaborative study
-          workspace designed for law students, Bar candidates, researchers, and
-          curious citizens. It brings together long-form legal commentary,
-          AI-assisted case analysis, personal study tools, and live peer
-          discussion rooms so you can read, question, and debate the law from
-          any device.
+          The Juris Review is for everyone — lawyers, law students, founders,
+          researchers, and everyday curious readers. It brings together clear,
+          thoughtful essays, plain-English AI breakdowns, audio narration, and
+          open community discussions so anyone can read, question, and share
+          ideas from any device.
         </p>
 
         <div className="pt-2 flex flex-wrap items-center gap-2.5">

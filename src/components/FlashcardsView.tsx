@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import { Flashcard, JournalArticle } from "../types/journal";
 import { ConfirmDeletionDialog } from "./ConfirmDeletionDialog";
+import { fetchWithNetworkRetry, formatClientAiError } from "../utils/aiFetch";
 
 interface FlashcardsViewProps {
   flashcards: Flashcard[];
@@ -170,7 +171,7 @@ export function FlashcardsView({
     setGeneratingDef(true);
     try {
       const matchedArticle = articles.find((a) => a.id === formArticleId);
-      const res = await fetch("/api/ai/explain", {
+      const res = await fetchWithNetworkRetry("/api/ai/explain", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -194,7 +195,7 @@ export function FlashcardsView({
       }
     } catch (err) {
       setFormError(
-        err instanceof Error ? err.message : "Could not generate AI definition."
+        formatClientAiError(err, "Could not generate AI definition.")
       );
     } finally {
       setGeneratingDef(false);

@@ -161,23 +161,23 @@ export function buildCustomArticle(input: {
 
   return {
     id: `custom-${Date.now()}`,
-    volume: "Student Docket",
+    volume: "Personal Shelf",
     issue: "Personal",
     publishedDate: new Date().toLocaleDateString("en-US", {
       month: "short",
       year: "numeric",
     }),
     subject: "My Readings",
-    citation: input.citation.trim() || "Personal Course Packet",
-    title: input.title.trim() || "Untitled Legal Reading",
-    subtitle: "Imported student case text or seminar reading",
-    author: input.author.trim() || "Student Reader",
+    citation: input.citation.trim() || "Personal Reading",
+    title: input.title.trim() || "Untitled Reading",
+    subtitle: "Imported reading, article, or document",
+    author: input.author.trim() || "TJR Reader",
     affiliation: "Personal Reading Shelf",
     readTimeMinutes,
     featuredTier: "custom",
     abstract: fallbackAbstract,
     syllabusTakeaway:
-      "Student-imported text. Use the Study Companion to generate an IRAC brief, highlight passages for explanation, or test comprehension.",
+      "Personal reading. Tap any paragraph or highlight any sentence for a plain-English explanation, summary, or note.",
     sections,
     footnotes,
     isCustom: true,
@@ -255,7 +255,7 @@ export function buildPublishedArticle(input: {
     abstract: input.abstract?.trim() || fallbackAbstract,
     syllabusTakeaway:
       input.syllabusTakeaway?.trim() ||
-      `Published in The Juris Review (${input.column}). Highlight any passage to generate AI doctrinal notes or an IRAC analysis.`,
+      `Published in The Juris Review (${input.column}). Highlight or tap any passage for a plain-English breakdown, summary, or study note.`,
     sections,
     footnotes,
     isPublishedAppEssay: true,
@@ -332,27 +332,27 @@ export function generateEssayDiscussionPrompts(article: JournalArticle): Array<{
   angle: string;
   question: string;
 }> {
-  const topic = article.subject || "Legal Practice";
-  const firstHeading = article.sections[0]?.heading?.replace(/^[IVXLC\d]+\.\s*/, "") || "the central thesis";
+  const topic = article.subject || "Law & Society";
+  const firstHeading = article.sections[0]?.heading?.replace(/^[IVXLC\d]+\.\s*/, "") || "the main idea";
   const secondHeading = article.sections[1]?.heading?.replace(/^[IVXLC\d]+\.\s*/, "");
   const cited = article.footnotes[0]?.citation?.split(",")[0]?.trim();
 
   const counterPrompt = secondHeading
-    ? `Does the argument in "${secondHeading}" hold up against real-world enforcement and judicial pragmatism in ${topic}, or does it leave a dangerous doctrinal loophole?`
-    : `What is the strongest counter-argument against the central thesis in "${article.title}", and how would an appellate court resolve that tension?`;
+    ? `Does the argument in "${secondHeading}" hold up in real life for everyday people and institutions in ${topic}, or does it overlook an important side effect?`
+    : `What is the strongest counter-argument to the main point in "${article.title}", and how might someone defend the opposite view?`;
 
-  const statutoryPrompt = cited
-    ? `Comparing ${cited} with the position advanced by ${article.author}, how should courts balance formal doctrinal boundaries against evolving institutional realities in ${topic}?`
-    : `How does ${article.author}'s framing of "${firstHeading}" translate to statutory interpretation and appellate advocacy in your jurisdiction?`;
+  const realWorldPrompt = cited
+    ? `Looking at ${cited} alongside ${article.author}'s perspective, how should rules and courts balance strict principles against practical everyday reality in ${topic}?`
+    : `How does ${article.author}'s take on "${firstHeading}" show up in everyday life, work, or current events where you live?`;
 
   const debatePrompt =
     article.sections[0]?.pullQuote
-      ? `Debate this claim from the essay: "${article.sections[0].pullQuote}" — Should legal practitioners treat this as settled principle or a contested standard?`
-      : `For moot court & chamber debate: If forced to defend the opposite side of "${article.title}", which doctrinal authority or policy consideration carries the most weight?`;
+      ? `Let's discuss this line from the essay: "${article.sections[0].pullQuote}" — Do you agree with this view, or does it need an exception?`
+      : `Open question for everyone: If you had to argue the other side of "${article.title}", what everyday example or principle would you point to first?`;
 
   return [
-    { id: "prompt-counter", angle: "Counter-Argument", question: counterPrompt },
-    { id: "prompt-doctrine", angle: "Statutory & Precedent", question: statutoryPrompt },
-    { id: "prompt-debate", angle: "Chamber Debate", question: debatePrompt },
+    { id: "prompt-counter", angle: "Counterpoint", question: counterPrompt },
+    { id: "prompt-doctrine", angle: "Real-World Impact", question: realWorldPrompt },
+    { id: "prompt-debate", angle: "Open Debate", question: debatePrompt },
   ];
 }

@@ -59,10 +59,10 @@ interface StudyCompanionProps {
 }
 
 const QUICK_PROMPTS = [
-  "Summarize the core holding",
-  "Cold-call me on this reading",
-  "What is the central doctrinal tension?",
-  "Key exam issue-spotting takeaways",
+  "Explain this essay in plain, everyday English",
+  "What are the main arguments on both sides?",
+  "Define any legal terms used in this piece",
+  "Key takeaways for legal study & practice",
 ];
 
 export function StudyCompanion({
@@ -469,23 +469,23 @@ export function StudyCompanion({
       <div className="p-4 border-b border-neutral-200 dark:border-neutral-800 shrink-0">
         <div className="flex items-center justify-between gap-2 mb-3">
           <h2 className="font-display text-lg font-semibold text-black dark:text-white">
-            Study Companion
+            Reader Aid
           </h2>
           <span className="text-[11px] font-mono text-neutral-500 dark:text-neutral-400">
-            TJR SEMINAR DESK
+            FOR EVERY READER
           </span>
         </div>
 
         <div
           role="tablist"
-          aria-label="Study tools"
+          aria-label="Reader tools"
           className="grid grid-cols-5 gap-1 p-1 bg-neutral-200/70 dark:bg-neutral-900 rounded-md"
         >
           {(
             [
-              { id: "tutor", label: "Tutor" },
+              { id: "tutor", label: "Ask AI" },
               { id: "summary", label: "Summary" },
-              { id: "irac", label: "IRAC" },
+              { id: "irac", label: "Brief" },
               { id: "quiz", label: "Quiz" },
               { id: "notes", label: `Notes (${notes.length})` },
             ] as const
@@ -539,7 +539,7 @@ export function StudyCompanion({
                   {pendingExplain.loading && (
                     <div className="flex items-center gap-2 text-xs text-neutral-600 dark:text-neutral-400 py-2">
                       <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      <span>Analyzing passage in doctrinal context...</span>
+                      <span>Breaking down passage in plain English...</span>
                     </div>
                   )}
 
@@ -557,7 +557,7 @@ export function StudyCompanion({
                       <p>{pendingExplain.result.explanation}</p>
                       <div className="pt-2 border-t border-neutral-200 dark:border-neutral-800">
                         <span className="font-semibold text-black dark:text-white">
-                          Doctrinal Significance:{" "}
+                          Why This Matters:{" "}
                         </span>
                         <span>{pendingExplain.result.doctrinalSignificance}</span>
                       </div>
@@ -634,11 +634,11 @@ export function StudyCompanion({
               {messages.length === 0 && (
                 <div className="space-y-3">
                   <p className="text-xs text-neutral-600 dark:text-neutral-400 leading-relaxed">
-                    Ask a doctrinal question about{" "}
+                    Ask anything in plain English about{" "}
                     <span className="font-medium text-black dark:text-white">
                       {article.title}
                     </span>
-                    , or highlight any sentence in the essay to request an explanation.
+                    , or highlight any sentence in the essay for an instant explanation.
                   </p>
                   <div className="grid grid-cols-1 gap-1.5">
                     {QUICK_PROMPTS.map((prompt) => (
@@ -667,7 +667,7 @@ export function StudyCompanion({
                       }`}
                     >
                       <p className="text-[10px] font-mono uppercase tracking-wider opacity-70 mb-1">
-                        {msg.role === "user" ? "Student" : "TJR Tutor"}
+                        {msg.role === "user" ? "You" : "TJR Guide"}
                       </p>
                       {Array.isArray(msg.images) && msg.images.length > 0 && (
                         <div className="mb-2 flex flex-wrap gap-1.5">
@@ -724,8 +724,7 @@ export function StudyCompanion({
                   AI Plain-English Summary
                 </h3>
                 <p className="text-xs sm:text-sm text-neutral-600 dark:text-neutral-400 leading-relaxed">
-                  Condense this reading into an easy-to-understand overview highlighting key points
-                  and competing legal arguments.
+                  Turn this essay into a clear, jargon-free overview with key points and both sides of the issue.
                 </p>
                 <button
                   type="button"
@@ -908,18 +907,17 @@ export function StudyCompanion({
             {!irac && !iracLoading && (
               <div className="bg-white dark:bg-black border border-neutral-200 dark:border-neutral-800 rounded-md p-5 text-center space-y-3">
                 <h3 className="font-display text-base font-semibold text-black dark:text-white">
-                  Structured IRAC Case Brief
+                  Structured Case &amp; Issue Brief (IRAC)
                 </h3>
                 <p className="text-xs text-neutral-600 dark:text-neutral-400 leading-relaxed">
-                  Synthesize Issue, Rule, Application, and Conclusion directly from this
-                  reading for seminar preparation.
+                  Break the essay into 4 clear parts — Question (Issue), Governing Rule, Real-World Application, and Bottom Line (Conclusion).
                 </p>
                 <button
                   type="button"
                   onClick={() => void handleGenerateIrac()}
                   className="px-4 py-2 text-xs font-medium text-white bg-black hover:bg-neutral-800 dark:bg-white dark:text-black dark:hover:bg-neutral-200 rounded-md cursor-pointer"
                 >
-                  Generate IRAC Brief
+                  Generate Structured Brief
                 </button>
               </div>
             )}
@@ -1017,18 +1015,17 @@ export function StudyCompanion({
             {questions.length === 0 && !quizLoading && (
               <div className="bg-white dark:bg-black border border-neutral-200 dark:border-neutral-800 rounded-md p-5 text-center space-y-3">
                 <h3 className="font-display text-base font-semibold text-black dark:text-white">
-                  Seminar Comprehension Check
+                  Quick Comprehension Quiz
                 </h3>
                 <p className="text-xs text-neutral-600 dark:text-neutral-400 leading-relaxed">
-                  Test your grasp of the holdings, doctrinal distinctions, and arguments in
-                  this reading with 4 targeted questions.
+                  Check your understanding of the core ideas and arguments in this essay with 4 quick multiple-choice questions.
                 </p>
                 <button
                   type="button"
                   onClick={() => void handleGenerateQuiz()}
                   className="px-4 py-2 text-xs font-medium text-white bg-black hover:bg-neutral-800 dark:bg-white dark:text-black dark:hover:bg-neutral-200 rounded-md cursor-pointer"
                 >
-                  Generate Seminar Questions
+                  Start 4-Question Quiz
                 </button>
               </div>
             )}

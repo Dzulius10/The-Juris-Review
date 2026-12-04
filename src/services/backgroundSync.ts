@@ -443,12 +443,16 @@ async function executeFlushBatch(
           continue;
         }
 
+        let itemTimeoutId: ReturnType<typeof setTimeout> | undefined;
         try {
           await Promise.race([
             executor(item),
-            new Promise<never>((_, reject) =>
-              setTimeout(() => reject(new Error("TJR_SYNC_TIMEOUT")), 12000)
-            ),
+            new Promise<never>((_, reject) => {
+              itemTimeoutId = setTimeout(
+                () => reject(new Error("TJR_SYNC_TIMEOUT")),
+                12000
+              );
+            }),
           ]);
           ackedIds.push(item.id);
         } catch (err) {
@@ -478,6 +482,10 @@ async function executeFlushBatch(
                 id: item.id,
               }).catch(() => {});
             }
+          }
+        } finally {
+          if (itemTimeoutId !== undefined) {
+            clearTimeout(itemTimeoutId);
           }
         }
       }

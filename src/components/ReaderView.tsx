@@ -1,8 +1,11 @@
-import { Fragment, useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
+  ArrowRight,
   Bookmark,
+  BookOpen,
   BookOpenText,
+  BookA,
   Check,
   CheckCircle2,
   Copy,
@@ -23,18 +26,17 @@ import {
   NotebookPen,
   Printer,
   Quote,
+  Search,
   SlidersHorizontal,
   Sparkles,
   ThumbsUp,
   User,
+  Volume2,
   X,
 } from "lucide-react";
-import { subscribeEssayReactions, toggleEssayReaction } from "../firebase";
 import { getAuthorProfile } from "../data/authors";
 import {
-  EditorialReactionType,
   EssayHighlight,
-  EssayReactionCounts,
   ExplainResult,
   Flashcard,
   JournalArticle,
@@ -63,6 +65,25 @@ import { ListenEssayBar } from "./ListenEssayBar";
 import { QuoteCardModal } from "./QuoteCardModal";
 import { RejoinderSection } from "./RejoinderSection";
 import { extractLegalCitations } from "../utils/legalCitations";
+
+export interface DictionaryDefinition {
+  definition: string;
+  example?: string;
+  synonyms?: string[];
+}
+
+export interface DictionaryMeaning {
+  partOfSpeech: string;
+  definitions: DictionaryDefinition[];
+}
+
+export interface DictionaryEntry {
+  word: string;
+  phonetic?: string;
+  audio?: string;
+  meanings: DictionaryMeaning[];
+  source: "dictionary" | "ai";
+}
 
 interface ReaderViewProps {
   article: JournalArticle;
@@ -240,6 +261,28 @@ export function ReaderView({
   } | null>(null);
   const [activeParagraphKey, setActiveParagraphKey] = useState<string | null>(null);
   const [quoteImageText, setQuoteImageText] = useState<string | null>(null);
+  const [readerTipDismissed, setReaderTipDismissed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem("tjr_reader_tip_dismissed_v1") === "1";
+    } catch {
+      return false;
+    }
+  });
+
+  const relatedArticles = useMemo(() => {
+    if (!allArticles || allArticles.length <= 1) return [];
+    const candidates = allArticles.filter(
+      (a) => a.id !== article.id && !a.isCustom
+    );
+    const scored = candidates.map((item) => {
+      let score = 0;
+      if (article.column && item.column === article.column) score += 2;
+      if (article.subject && item.subject === article.subject) score += 1;
+      return { item, score };
+    });
+    scored.sort((a, b) => b.score - a.score);
+    return scored.slice(0, 3).map((s) => s.item);
+  }, [allArticles, article.id, article.column, article.subject]);
 
   const [selectionBox, setSelectionBox] = useState<{
     text: string;
@@ -262,15 +305,13 @@ export function ReaderView({
   const [flashcardSaving, setFlashcardSaving] = useState(false);
   const [flashcardError, setFlashcardError] = useState<string | null>(null);
   const [flashcardToast, setFlashcardToast] = useState<string | null>(null);
-  const [reactions, setReactions] = useState<EssayReactionCounts>({
-    applaud: 0,
-    insightful: 0,
-    debate: 0,
-    myReaction: null,
-  });
-  const [reactingType, setReactingType] = useState<EditorialReactionType | null>(null);
-  const [likeToDiscussOpen, setLikeToDiscussOpen] = useState(false);
-  const [linkCopied, setLinkCopied] = useState(false);
+  const [dictionaryOpen, setDictionaryOpen] = useState(false);
+  const [dictionaryWord, setDictionaryWord] = useState("");
+  const [dictionaryInput, setDictionaryInput] = useState("");
+  const [dictionaryLoading, setDictionaryLoading] = useState(false);
+  const [dictionaryError, setDictionaryError] = useState<string | null>(null);
+  const [dictionaryEntry, setDictionaryEntry] = useState<DictionaryEntry | null>(null);
+  const [audioPlaying, setAudioPlaying] = useState(false);
   const [activeHighlightedQuote, setActiveHighlightedQuote] = useState<string | null>(null);
   const [essayHighlights, setEssayHighlights] = useState<EssayHighlight[]>(() =>
     readSavedEssayHighlights(profile?.uid, article.id)
@@ -395,15 +436,7 @@ export function ReaderView({
 
   useEffect(() => {
     setActiveParagraphKey(null);
-    setLikeToDiscussOpen(false);
-    setLinkCopied(false);
   }, [article.id]);
-
-  useEffect(() => {
-    return subscribeEssayReactions(article.id, profile?.uid, (counts) => {
-      setReactions(counts);
-    });
-  }, [article.id, profile?.uid]);
 
   useEffect(() => {
     if (!highlightQuote || !highlightQuote.trim()) {
@@ -426,39 +459,142 @@ export function ReaderView({
     return () => window.clearTimeout(timer);
   }, [article.id, highlightQuote]);
 
-  const handleEditorialReaction = async (reaction: EditorialReactionType) => {
-    if (!profile?.uid) {
-      onOpenAuth?.("login");
-      return;
-    }
-    setReactingType(reaction);
+
+  const lookupWord = useCallback(async (query: string) => {
+    const raw = query.trim().replace(/^[^a-zA-Z0-9]+|[^a-zA-Z0-9]+$/g, "");
+    if (!raw) return;
+
+    setDictionaryWord(raw);
+    setDictionaryInput(raw);
+    setDictionaryOpen(true);
+    setDictionaryLoading(true);
+    setDictionaryError(null);
+    setDictionaryEntry(null);
+
+    // 1. Try Free Dictionary API
     try {
-      const nextMine = await toggleEssayReaction(
-        article.id,
-        profile.uid,
-        reaction,
-        reactions.myReaction
-      );
-      if (nextMine) {
-        setLikeToDiscussOpen(true);
+      const res = await fetch(`https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(raw.toLowerCase())}`);
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data) && data.length > 0) {
+          const item = data[0];
+          const audio = item.phonetics?.find((p: { audio?: string }) => p.audio && p.audio.trim().length > 0)?.audio;
+          const phonetic = item.phonetic || item.phonetics?.find((p: { text?: string }) => p.text)?.text;
+          const meanings: DictionaryMeaning[] = (item.meanings || []).map((m: { partOfSpeech?: string; definitions?: Array<{ definition: string; example?: string; synonyms?: string[] }> }) => ({
+            partOfSpeech: m.partOfSpeech || "term",
+            definitions: (m.definitions || []).slice(0, 3).map((d) => ({
+              definition: d.definition,
+              example: d.example,
+              synonyms: d.synonyms?.slice(0, 4),
+            })),
+          }));
+
+          setDictionaryEntry({
+            word: item.word || raw,
+            phonetic,
+            audio,
+            meanings,
+            source: "dictionary",
+          });
+          setDictionaryLoading(false);
+          return;
+        }
       }
     } catch {
-      // Ignore transient error; snapshot keeps UI accurate
-    } finally {
-      setReactingType(null);
+      // Fallback to AI
     }
-  };
 
-  const handleCopyEssayLink = async () => {
-    const shareUrl = buildEssayShareUrl(article.id);
+    // 2. Fallback to AI explain for Latin legal maxims, historical phrases, and specialized jurisprudence
     try {
-      await navigator.clipboard.writeText(shareUrl);
-      setLinkCopied(true);
-      window.setTimeout(() => setLinkCopied(false), 2200);
+      const aiRes = await fetchWithNetworkRetry("/api/ai/explain", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          text: raw,
+          context: `You are the Juris Review Lexicon Assistant. Define "${raw}" clearly for a general reader and legal scholar. Provide: 1) Part of speech or Latin origin if applicable, 2) Clear concise definition, 3) Real-world or legal illustrative example.`,
+        }),
+      });
+
+      if (aiRes.ok) {
+        const json = await aiRes.json();
+        const text = json.simplifiedText || json.result || json.summary || "";
+        const parts = text.split("\n\n").filter(Boolean);
+        const def = parts[0] || text;
+        const ex = parts.length > 1 ? parts.slice(1).join(" ") : undefined;
+
+        setDictionaryEntry({
+          word: raw,
+          phonetic: "Lexicon & Jurisprudence",
+          meanings: [
+            {
+              partOfSpeech: "legal & literary term",
+              definitions: [
+                {
+                  definition: def,
+                  example: ex,
+                },
+              ],
+            },
+          ],
+          source: "ai",
+        });
+      } else {
+        setDictionaryError(`Could not find a definition for "${raw}". Try another word or phrase.`);
+      }
     } catch {
-      // ignore clipboard error
+      setDictionaryError("Dictionary lookup failed. Please check your connection.");
+    } finally {
+      setDictionaryLoading(false);
     }
-  };
+  }, []);
+
+  const playWordAudio = useCallback((word: string, audioUrl?: string) => {
+    if (audioUrl) {
+      const snd = new Audio(audioUrl);
+      setAudioPlaying(true);
+      snd.onended = () => setAudioPlaying(false);
+      snd.onerror = () => {
+        if ("speechSynthesis" in window) {
+          const u = new SpeechSynthesisUtterance(word);
+          u.lang = "en-US";
+          u.onend = () => setAudioPlaying(false);
+          window.speechSynthesis.speak(u);
+        } else {
+          setAudioPlaying(false);
+        }
+      };
+      snd.play().catch(() => {
+        if ("speechSynthesis" in window) {
+          const u = new SpeechSynthesisUtterance(word);
+          u.lang = "en-US";
+          u.onend = () => setAudioPlaying(false);
+          window.speechSynthesis.speak(u);
+        } else {
+          setAudioPlaying(false);
+        }
+      });
+    } else if ("speechSynthesis" in window) {
+      setAudioPlaying(true);
+      const u = new SpeechSynthesisUtterance(word);
+      u.lang = "en-US";
+      u.onend = () => setAudioPlaying(false);
+      window.speechSynthesis.speak(u);
+    }
+  }, []);
+
+  const handleOpenDictionary = useCallback((initialWord?: string) => {
+    const target = initialWord?.trim() || "";
+    if (target) {
+      void lookupWord(target);
+    } else {
+      setDictionaryOpen(true);
+      setDictionaryInput("");
+      setDictionaryError(null);
+      if (!dictionaryEntry) {
+        void lookupWord(article.column || "Jurisprudence");
+      }
+    }
+  }, [lookupWord, dictionaryEntry, article.column]);
 
   const authorProfile = getAuthorProfile(article.author, article);
   const discussionPrompts = generateEssayDiscussionPrompts(article);
@@ -957,10 +1093,10 @@ export function ReaderView({
 
   const proseSizeClass =
     preferences.fontSize === "sm"
-      ? "text-[16px] leading-[1.74]"
+      ? "text-[17px] sm:text-[18.5px] leading-[1.82] sm:leading-[1.88]"
       : preferences.fontSize === "lg"
-        ? "text-[20px] leading-[1.84]"
-        : "text-[18px] leading-[1.8]";
+        ? "text-[21px] sm:text-[23.5px] leading-[1.92] sm:leading-[1.98]"
+        : "text-[19px] sm:text-[20.5px] leading-[1.88] sm:leading-[1.94]";
 
   return (
     <div className="min-h-screen relative">
@@ -1048,18 +1184,16 @@ export function ReaderView({
 
             {!focusMode && (
               <>
-                {onOpenSendToDiscussion && (
-                  <button
-                    type="button"
-                    onClick={() => onOpenSendToDiscussion()}
-                    aria-label="Send essay to discussion"
-                    title="Send to Discussion"
-                    className="hidden xl:inline-flex min-h-[38px] px-3.5 rounded-full bg-white text-black hover:bg-neutral-200 text-xs font-semibold items-center justify-center gap-1.5 cursor-pointer shrink-0 whitespace-nowrap active:scale-[0.97] transition-all"
-                  >
-                    <Forward className="w-3.5 h-3.5 shrink-0" />
-                    <span>Send to Discussion</span>
-                  </button>
-                )}
+                <button
+                  type="button"
+                  onClick={() => handleOpenDictionary()}
+                  aria-label="Quick Dictionary"
+                  title="Quick Dictionary"
+                  className="min-w-[38px] min-h-[38px] xl:px-3 rounded-full border border-neutral-800 text-xs font-medium text-neutral-200 hover:border-white inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0 whitespace-nowrap active:scale-[0.97] transition-all"
+                >
+                  <BookA className="w-3.5 h-3.5 shrink-0" />
+                  <span className="hidden xl:inline">Dictionary</span>
+                </button>
 
                 <button
                   type="button"
@@ -1130,12 +1264,12 @@ export function ReaderView({
               <button
                 type="button"
                 onClick={() => setMobileCompanionOpen(true)}
-                aria-label="Open Study Aid"
-                title="Open Study Aid"
+                aria-label="Open Reader Aid"
+                title="Open Reader Aid"
                 className="lg:hidden min-h-[38px] px-3 rounded-full text-xs font-semibold bg-white text-black inline-flex items-center gap-1.5 cursor-pointer shrink-0 whitespace-nowrap active:scale-[0.97] transition-all"
               >
                 <BookOpenText className="w-3.5 h-3.5 shrink-0" />
-                <span>Study Aid</span>
+                <span>Reader Aid</span>
               </button>
             )}
 
@@ -1149,7 +1283,7 @@ export function ReaderView({
                 }}
                 aria-expanded={showMobileTools}
                 aria-label="More reader tools"
-                title="Send to Discussion, Focus, Print, Endorse & Text Size"
+                title="Focus, Print, Endorse & Text Size"
                 className="xl:hidden min-w-[38px] min-h-[38px] rounded-full border border-neutral-800 text-neutral-200 hover:border-white inline-flex items-center justify-center cursor-pointer shrink-0 active:scale-[0.97] transition-all"
               >
                 <MoreHorizontal className="w-4 h-4" />
@@ -1173,53 +1307,17 @@ export function ReaderView({
                   </button>
                 </div>
 
-                {onOpenSendToDiscussion && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setShowMobileTools(false);
-                      onOpenSendToDiscussion();
-                    }}
-                    className="w-full px-3 py-2 rounded-lg bg-white text-black text-xs font-semibold hover:bg-neutral-200 flex items-center gap-2 cursor-pointer"
-                  >
-                    <Forward className="w-3.5 h-3.5" />
-                    <span>Send to Discussion</span>
-                  </button>
-                )}
-
-                {onToggleQueue && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setShowMobileTools(false);
-                      onToggleQueue();
-                    }}
-                    className="w-full px-3 py-2 rounded-lg border border-neutral-800 text-xs font-medium text-white hover:border-neutral-600 flex items-center justify-between cursor-pointer"
-                  >
-                    <span className="inline-flex items-center gap-2">
-                      <ListPlus className="w-3.5 h-3.5" />
-                      {isQueued ? "In Reading Queue" : "Save to Queue"}
-                    </span>
-                    {isQueued && <Check className="w-3.5 h-3.5" />}
-                  </button>
-                )}
-
-                {onToggleReadComplete && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setShowMobileTools(false);
-                      onToggleReadComplete();
-                    }}
-                    className="w-full px-3 py-2 rounded-lg border border-neutral-800 text-xs font-medium text-white hover:border-neutral-600 flex items-center justify-between cursor-pointer"
-                  >
-                    <span className="inline-flex items-center gap-2">
-                      <CheckCircle2 className="w-3.5 h-3.5" />
-                      {isMarkedRead ? "Marked as Read" : "Mark as Read"}
-                    </span>
-                    {isMarkedRead && <Check className="w-3.5 h-3.5" />}
-                  </button>
-                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowMobileTools(false);
+                    handleOpenDictionary();
+                  }}
+                  className="w-full px-3 py-2 rounded-lg border border-neutral-800 text-xs font-medium text-white hover:border-neutral-600 flex items-center gap-2 cursor-pointer"
+                >
+                  <BookA className="w-3.5 h-3.5" />
+                  <span>Quick Dictionary</span>
+                </button>
 
                 {onToggleFocusMode && (
                   <button
@@ -1402,6 +1500,18 @@ export function ReaderView({
             <MessageSquareText className="w-3.5 h-3.5" />
             <span>Explain</span>
           </button>
+          <button
+            type="button"
+            onClick={() => {
+              const text = selectionBox.text.trim();
+              setSelectionBox(null);
+              handleOpenDictionary(text);
+            }}
+            className="px-2.5 py-1.5 text-xs font-semibold hover:bg-neutral-200 rounded-sm inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+          >
+            <BookA className="w-3.5 h-3.5" />
+            <span>Dictionary</span>
+          </button>
           {onSaveFlashcard && (
             <button
               type="button"
@@ -1432,20 +1542,6 @@ export function ReaderView({
             <Quote className="w-3.5 h-3.5" />
             <span>Quote Image</span>
           </button>
-          {onOpenSendToDiscussion && (
-            <button
-              type="button"
-              onClick={() => {
-                const text = selectionBox.text;
-                setSelectionBox(null);
-                onOpenSendToDiscussion({ quotedText: text });
-              }}
-              className="px-2.5 py-1.5 text-xs font-semibold bg-black text-white hover:bg-neutral-800 rounded-sm inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-            >
-              <Forward className="w-3.5 h-3.5" />
-              <span>Quote in Chat</span>
-            </button>
-          )}
         </div>
       )}
 
@@ -1491,140 +1587,80 @@ export function ReaderView({
                 </span>
               </div>
 
-              {/* Editorial Composition Header */}
-              <header className="pb-8 border-b border-neutral-200 dark:border-neutral-800 print:border-neutral-300">
-                <div className="flex flex-wrap items-center gap-2 text-xs font-mono uppercase tracking-widest text-neutral-500 dark:text-neutral-400 print:text-neutral-700">
-                  <span>{article.volume}</span>
-                  {article.column && (
-                    <>
-                      <span aria-hidden="true">·</span>
-                      <span className="text-black dark:text-white print:text-black font-semibold">
-                        {article.column}
-                      </span>
-                    </>
-                  )}
-                  <span aria-hidden="true">·</span>
-                  <span>{article.subject}</span>
-                  <span aria-hidden="true">·</span>
+              {/* Refined Literary Header */}
+              <header className="pb-8 border-b border-neutral-800/80 print:border-neutral-300">
+                {/* Literary Kicker */}
+                <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono uppercase tracking-[0.2em] text-neutral-400 print:text-neutral-700">
+                  <span className="text-white font-medium">The Juris Review</span>
+                  <span aria-hidden="true" className="text-neutral-600">·</span>
+                  <span>{article.column || article.subject || article.volume}</span>
+                  <span aria-hidden="true" className="text-neutral-600">·</span>
                   <span className="tabular-nums">{article.readTimeMinutes} min read</span>
                 </div>
 
-                <h1 className="font-display text-3xl sm:text-4xl lg:text-[2.75rem] font-semibold leading-[1.14] tracking-tight text-black dark:text-white print:text-black mt-4 text-balance">
+                {/* Literary Title */}
+                <h1 className="font-display text-3xl sm:text-4xl md:text-5xl font-semibold leading-[1.12] tracking-tight text-white print:text-black mt-4 text-balance">
                   {article.title}
                 </h1>
 
-                <p className="font-prose text-lg sm:text-xl text-neutral-600 dark:text-neutral-400 print:text-neutral-800 mt-3 leading-relaxed">
-                  {article.subtitle}
-                </p>
+                {/* Literary Subtitle / Epigraph */}
+                {article.subtitle && (
+                  <p className="font-prose italic text-lg sm:text-xl md:text-[21px] text-neutral-300 print:text-neutral-800 mt-4 leading-relaxed max-w-[65ch]">
+                    {article.subtitle}
+                  </p>
+                )}
 
-                <div className="mt-6 flex flex-wrap items-center justify-between gap-3 text-xs text-neutral-600 dark:text-neutral-400 print:text-neutral-800">
-                  <div>
-                    {onOpenAuthorProfile ? (
-                      <button
-                        type="button"
-                        onClick={() => onOpenAuthorProfile(article.author)}
-                        className="font-semibold text-black dark:text-white print:text-black hover:opacity-80 cursor-pointer"
-                      >
-                        {article.author}
-                      </button>
-                    ) : (
-                      <span className="font-semibold text-black dark:text-white print:text-black">
-                        {article.author}
-                      </span>
-                    )}
-                    <span className="mx-1.5" aria-hidden="true">
-                      ·
-                    </span>
-                    <span>{article.affiliation}</span>
+                {/* Literary Byline & Clean Metadata Box */}
+                <div className="mt-8 pt-5 pb-5 border-y border-neutral-800/80 flex flex-wrap items-center justify-between gap-4 text-xs text-neutral-300 print:text-neutral-800">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="w-10 h-10 rounded-full border border-neutral-700 bg-neutral-900 flex items-center justify-center font-display font-semibold text-white text-sm shrink-0">
+                      {article.author.slice(0, 2).toUpperCase()}
+                    </div>
+                    <div className="min-w-0">
+                      {onOpenAuthorProfile ? (
+                        <button
+                          type="button"
+                          onClick={() => onOpenAuthorProfile(article.author)}
+                          className="font-semibold text-white hover:underline text-sm truncate block text-left cursor-pointer"
+                        >
+                          {article.author}
+                        </button>
+                      ) : (
+                        <span className="font-semibold text-white text-sm truncate block">
+                          {article.author}
+                        </span>
+                      )}
+                      <p className="text-neutral-400 text-xs truncate mt-0.5">
+                        {article.affiliation || "Legal Writing & Review"}
+                      </p>
+                    </div>
                   </div>
-                  <div className="flex items-center gap-3">
-                    <span className="font-mono tabular-nums">{article.publishedDate}</span>
+
+                  <div className="flex flex-wrap items-center gap-3 sm:gap-4 text-neutral-400">
+                    <span className="font-mono text-xs tabular-nums text-neutral-300">
+                      {article.publishedDate}
+                    </span>
                     {article.sourceUrl && (
                       <a
                         href={article.sourceUrl}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 font-medium text-black dark:text-white hover:opacity-75 print:hidden"
+                        className="inline-flex items-center gap-1.5 font-medium text-neutral-300 hover:text-white print:hidden transition-colors"
                       >
                         <span>Read on {article.sourcePlatform ?? "Substack"}</span>
-                        <ExternalLink className="w-3 h-3" />
+                        <ExternalLink className="w-3.5 h-3.5" />
                       </a>
                     )}
+                    <button
+                      type="button"
+                      onClick={() => handleOpenDictionary()}
+                      className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border border-neutral-700 hover:border-neutral-500 bg-neutral-900/60 text-xs font-medium text-neutral-200 hover:text-white transition-all cursor-pointer print:hidden"
+                      title="Look up legal and literary definitions"
+                    >
+                      <BookA className="w-3.5 h-3.5 text-neutral-300" />
+                      <span>Quick Dictionary</span>
+                    </button>
                   </div>
-                </div>
-
-                {/* Inline Editorial Action Strip */}
-                <div className="mt-5 pt-4 border-t border-neutral-800 flex flex-wrap items-center gap-2.5 print:hidden">
-                  {onOpenSendToDiscussion && (
-                    <button
-                      type="button"
-                      onClick={() => onOpenSendToDiscussion()}
-                      className="min-h-[40px] px-4 py-2 rounded-full bg-white text-black text-xs font-semibold hover:bg-neutral-200 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors"
-                    >
-                      <Forward className="w-3.5 h-3.5 shrink-0" />
-                      <span>Send to Discussion</span>
-                    </button>
-                  )}
-                  {onToggleQueue && (
-                    <button
-                      type="button"
-                      onClick={onToggleQueue}
-                      aria-pressed={isQueued}
-                      className={`min-h-[40px] px-3.5 py-2 rounded-full border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
-                        isQueued
-                          ? "bg-white text-black border-white font-semibold"
-                          : "border-neutral-800 text-neutral-300 hover:border-white hover:text-white"
-                      }`}
-                    >
-                      <ListPlus className="w-3.5 h-3.5 shrink-0" />
-                      <span>{isQueued ? "In Queue" : "Save to Queue"}</span>
-                    </button>
-                  )}
-                  {onToggleReadComplete && (
-                    <button
-                      type="button"
-                      onClick={onToggleReadComplete}
-                      aria-pressed={isMarkedRead}
-                      className={`min-h-[40px] px-3.5 py-2 rounded-full border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
-                        isMarkedRead
-                          ? "bg-white text-black border-white font-semibold"
-                          : "border-neutral-800 text-neutral-300 hover:border-white hover:text-white"
-                      }`}
-                    >
-                      <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                      <span>{isMarkedRead ? "Completed" : "Mark as Read"}</span>
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => void handleCopyEssayLink()}
-                    className="min-h-[40px] px-3.5 py-2 rounded-full border border-neutral-800 text-xs font-medium text-neutral-300 hover:border-white hover:text-white inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors"
-                  >
-                    {linkCopied ? (
-                      <>
-                        <Check className="w-3.5 h-3.5 text-white shrink-0" />
-                        <span>Link Copied</span>
-                      </>
-                    ) : (
-                      <>
-                        <Link2 className="w-3.5 h-3.5 shrink-0" />
-                        <span>Copy Link</span>
-                      </>
-                    )}
-                  </button>
-                  {essayHighlights.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={clearAllHighlights}
-                      title="Clear highlights in this essay"
-                      className="min-h-[40px] px-3.5 py-2 rounded-full border border-amber-400/40 bg-amber-300/15 text-xs font-medium text-amber-200 hover:border-amber-300 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors"
-                    >
-                      <Highlighter className="w-3.5 h-3.5 shrink-0" />
-                      <span>
-                        Clear Highlights ({essayHighlights.length})
-                      </span>
-                    </button>
-                  )}
                 </div>
               </header>
 
@@ -1745,62 +1781,138 @@ export function ReaderView({
               {/* Listen to Essay Audio Narration Bar */}
               <ListenEssayBar article={article} />
 
-              {/* Syllabus Focus Box */}
-              <div className="my-8 p-5 rounded-md border border-neutral-200 dark:border-neutral-800 print:border-neutral-400 bg-neutral-50 dark:bg-neutral-950 print:bg-transparent print:break-inside-avoid">
-                <p className="text-[11px] font-mono uppercase tracking-wider text-black dark:text-white print:text-black font-semibold mb-1.5">
-                  Key Reader Takeaway
-                </p>
+              {/* Plain-English Takeaway & Quick Actions */}
+              <div className="my-8 p-5 rounded-xl border border-neutral-200 dark:border-neutral-800 print:border-neutral-400 bg-neutral-50 dark:bg-neutral-950 print:bg-transparent print:break-inside-avoid space-y-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-[11px] font-mono uppercase tracking-wider text-black dark:text-white print:text-black font-semibold">
+                    In Plain English · Key Takeaway
+                  </p>
+                  <span className="text-[11px] font-mono text-neutral-500 dark:text-neutral-400 tabular-nums print:hidden">
+                    {article.readTimeMinutes} min read
+                  </span>
+                </div>
                 <p className="text-sm text-neutral-800 dark:text-neutral-200 print:text-black leading-relaxed">
                   {article.syllabusTakeaway}
                 </p>
+                {!focusMode && (
+                  <div className="pt-2 border-t border-neutral-200 dark:border-neutral-800 flex flex-wrap items-center gap-2 print:hidden">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCompanionTab("summary");
+                        setMobileCompanionOpen(true);
+                      }}
+                      className="min-h-[34px] px-3 py-1 rounded-full border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-black text-xs font-medium text-black dark:text-white hover:border-black dark:hover:border-white inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                    >
+                      <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                      <span>Plain-English Summary</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCompanionTab("tutor");
+                        setMobileCompanionOpen(true);
+                      }}
+                      className="min-h-[34px] px-3 py-1 rounded-full border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-black text-xs font-medium text-black dark:text-white hover:border-black dark:hover:border-white inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                    >
+                      <MessageSquareText className="w-3.5 h-3.5 shrink-0" />
+                      <span>Ask a Question</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        document.getElementById("article-responses")?.scrollIntoView({
+                          behavior: "smooth",
+                          block: "start",
+                        });
+                      }}
+                      className="min-h-[34px] px-3 py-1 rounded-full border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-black text-xs font-medium text-neutral-600 dark:text-neutral-300 hover:text-black dark:hover:text-white hover:border-black dark:hover:border-white inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                    >
+                      <BookOpen className="w-3.5 h-3.5 shrink-0" />
+                      <span>Responses &amp; Debate</span>
+                    </button>
+                  </div>
+                )}
               </div>
 
-              {/* Interactive Section Outline / Jump Bar (screen only) */}
+              {/* Interactive Section Outline / Jump Card (screen only) */}
               {(article.sections.length > 1 || article.footnotes.length > 0) && (
                 <nav
                   aria-label="Essay section outline"
-                  className="my-6 pb-4 border-b border-neutral-200 dark:border-neutral-800 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs print:hidden"
+                  className="my-6 p-4 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-neutral-50/70 dark:bg-neutral-950/70 space-y-2.5 print:hidden"
                 >
-                  <span className="font-mono uppercase tracking-wider text-neutral-400 dark:text-neutral-500">
-                    Sections
-                  </span>
-                  {article.sections.map((section) => (
-                    <button
-                      key={section.id}
-                      type="button"
-                      onClick={() => {
-                        document.getElementById(section.id)?.scrollIntoView({
-                          behavior: "smooth",
-                          block: "start",
-                        });
-                      }}
-                      className="text-neutral-700 dark:text-neutral-300 hover:text-black dark:hover:text-white cursor-pointer text-left"
-                    >
-                      {section.heading}
-                    </button>
-                  ))}
-                  {article.footnotes.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        document.getElementById("article-footnotes")?.scrollIntoView({
-                          behavior: "smooth",
-                          block: "start",
-                        });
-                      }}
-                      className="text-neutral-500 dark:text-neutral-400 hover:text-black dark:hover:text-white cursor-pointer font-mono"
-                    >
-                      Footnotes ({article.footnotes.length})
-                    </button>
-                  )}
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-mono uppercase tracking-wider text-neutral-500 dark:text-neutral-400">
+                      Inside This Essay
+                    </span>
+                    {article.footnotes.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          document.getElementById("article-footnotes")?.scrollIntoView({
+                            behavior: "smooth",
+                            block: "start",
+                          });
+                        }}
+                        className="text-[11px] font-mono text-neutral-500 dark:text-neutral-400 hover:text-black dark:hover:text-white cursor-pointer tabular-nums"
+                      >
+                        Sources &amp; Notes ({article.footnotes.length}) ↓
+                      </button>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                    {article.sections.map((section, idx) => (
+                      <button
+                        key={section.id}
+                        type="button"
+                        onClick={() => {
+                          document.getElementById(section.id)?.scrollIntoView({
+                            behavior: "smooth",
+                            block: "start",
+                          });
+                        }}
+                        className="px-2.5 py-1.5 rounded-lg text-xs text-neutral-700 dark:text-neutral-300 hover:bg-neutral-200/70 dark:hover:bg-neutral-900 hover:text-black dark:hover:text-white cursor-pointer text-left flex items-baseline gap-2 transition-colors"
+                      >
+                        <span className="font-mono text-[10px] text-neutral-500 tabular-nums shrink-0">
+                          {String(idx + 1).padStart(2, "0")}
+                        </span>
+                        <span className="truncate">{section.heading}</span>
+                      </button>
+                    ))}
+                  </div>
                 </nav>
               )}
 
+              {/* Helpful Dismissible Tip for Everyday Readers */}
+              {!readerTipDismissed && !focusMode && (
+                <div className="my-5 px-3.5 py-2.5 rounded-xl border border-neutral-800 bg-neutral-950 flex items-center justify-between gap-3 text-xs text-neutral-300 print:hidden">
+                  <p className="leading-relaxed">
+                    <span className="font-semibold text-white">Tip:</span>{" "}
+                    Tap any paragraph or highlight any phrase to get a plain-English explanation, save a note, or share it to discussions.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setReaderTipDismissed(true);
+                      try {
+                        localStorage.setItem("tjr_reader_tip_dismissed_v1", "1");
+                      } catch {
+                        // ignore storage error
+                      }
+                    }}
+                    aria-label="Dismiss reading tip"
+                    className="p-1 text-neutral-400 hover:text-white cursor-pointer shrink-0"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
+
               {/* Essay Sections */}
-              <div className="space-y-10 mt-8">
+              <div className="space-y-12 sm:space-y-14 mt-10">
                 {article.sections.map((section, sIdx) => (
-                  <section key={section.id} id={section.id} className="space-y-5 scroll-mt-24">
-                    <h2 className="font-display text-2xl font-semibold text-black dark:text-white print:text-black pt-2">
+                  <section key={section.id} id={section.id} className="space-y-7 sm:space-y-8 scroll-mt-24">
+                    <h2 className="font-display text-2xl sm:text-3xl font-semibold text-white print:text-black pt-4 pb-2 border-b border-neutral-800/60 tracking-tight">
                       {section.heading}
                     </h2>
 
@@ -1833,9 +1945,9 @@ export function ReaderView({
                           }`}
                         >
                           <p
-                            className={`font-prose text-neutral-100 print:text-black ${proseSizeClass} ${
+                            className={`font-prose text-neutral-100 print:text-black max-w-[72ch] ${proseSizeClass} ${
                               isOpening
-                                ? "first-letter:text-5xl first-letter:font-display first-letter:font-semibold first-letter:float-left first-letter:mr-3 first-letter:mt-1 first-letter:leading-none first-letter:text-white print:first-letter:text-black"
+                                ? "first-letter:text-6xl sm:first-letter:text-7xl first-letter:font-display first-letter:font-bold first-letter:float-left first-letter:mr-4 first-letter:mt-1 first-letter:leading-none first-letter:text-white print:first-letter:text-black"
                                 : ""
                             }`}
                           >
@@ -1860,21 +1972,19 @@ export function ReaderView({
                                 }}
                                 className="min-h-[36px] px-3 py-1.5 rounded-full bg-white text-black text-[11px] font-semibold hover:opacity-85 cursor-pointer whitespace-nowrap shrink-0"
                               >
-                                Explain paragraph
+                                Explain Simply
                               </button>
-                              {onOpenSendToDiscussion && (
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    onOpenSendToDiscussion({ quotedText: paragraph });
-                                  }}
-                                  className="min-h-[36px] px-3 py-1.5 rounded-full border border-neutral-700 text-[11px] font-medium text-white hover:border-white inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
-                                >
-                                  <Forward className="w-3 h-3 shrink-0" />
-                                  <span>Discuss quote</span>
-                                </button>
-                              )}
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleOpenDictionary();
+                                }}
+                                className="min-h-[36px] px-3 py-1.5 rounded-full border border-neutral-700 text-[11px] font-medium text-white hover:border-white inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+                              >
+                                <BookA className="w-3 h-3 shrink-0" />
+                                <span>Dictionary</span>
+                              </button>
                               <button
                                 type="button"
                                 onClick={(e) => {
@@ -1902,7 +2012,7 @@ export function ReaderView({
                                 }}
                                 className="min-h-[36px] px-3 py-1.5 rounded-full border border-neutral-700 text-[11px] font-medium text-neutral-300 hover:border-white hover:text-white cursor-pointer whitespace-nowrap shrink-0"
                               >
-                                Save to notes
+                                Save Note
                               </button>
                             </div>
                           )}
@@ -1928,7 +2038,7 @@ export function ReaderView({
                   className="mt-14 pt-8 border-t border-neutral-200 dark:border-neutral-800 print:border-neutral-400 scroll-mt-24"
                 >
                   <h3 className="font-display text-lg font-semibold text-black dark:text-white print:text-black mb-4">
-                    Footnotes &amp; Cited Authorities
+                    Sources, Footnotes &amp; References
                   </h3>
                   <ol className="space-y-3">
                     {article.footnotes.map((fn) => (
@@ -1965,14 +2075,14 @@ export function ReaderView({
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <span className="inline-block px-2 py-0.5 rounded-md border border-neutral-700 bg-neutral-900 text-[10px] font-mono uppercase tracking-wider text-neutral-300">
+                      <span className="text-[10px] font-mono uppercase tracking-wider text-neutral-400">
                         {citationPeek.type === "statute"
-                          ? "Statutory Provision"
+                          ? "Law / Statute Reference"
                           : citationPeek.type === "case"
-                            ? "Case Authority"
-                            : "Footnote Citation"}
+                            ? "Court Case Reference"
+                            : "Source & Note"}
                       </span>
-                      <p className="text-sm font-semibold text-white mt-1.5 leading-snug">
+                      <p className="text-sm font-semibold text-white mt-1 leading-snug">
                         {citationPeek.title}
                       </p>
                     </div>
@@ -1988,8 +2098,21 @@ export function ReaderView({
                   <p className="text-xs text-neutral-300 leading-relaxed">
                     {citationPeek.detail}
                   </p>
-                  {citationPeek.fnId && (
-                    <div className="pt-1 flex justify-end">
+                  <div className="pt-1 flex flex-wrap items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const targetTitle = citationPeek.title;
+                        const targetDetail = citationPeek.detail;
+                        setCitationPeek(null);
+                        void requestExplanation(targetTitle, targetDetail);
+                      }}
+                      className="px-3 py-1 rounded-full bg-white text-black text-[11px] font-semibold hover:bg-neutral-200 inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Sparkles className="w-3 h-3" />
+                      <span>Explain in Plain English</span>
+                    </button>
+                    {citationPeek.fnId && (
                       <button
                         type="button"
                         onClick={() => {
@@ -1997,149 +2120,14 @@ export function ReaderView({
                           setCitationPeek(null);
                           jumpToFootnote(fn);
                         }}
-                        className="text-[11px] font-semibold text-white hover:opacity-80 cursor-pointer"
+                        className="text-[11px] font-semibold text-neutral-300 hover:text-white cursor-pointer"
                       >
-                        Jump to Footnote [{citationPeek.fnId}] ↓
+                        Jump to Note [{citationPeek.fnId}] ↓
                       </button>
-                    </div>
-                  )}
+                    )}
+                  </div>
                 </div>
               )}
-
-              {/* Editorial Reactions & "Like to Discuss" Bar */}
-              <section
-                aria-label="Editorial reactions and sharing"
-                className="mt-10 p-5 rounded-2xl border border-neutral-800 bg-neutral-950 space-y-4 print:hidden"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div>
-                    <p className="text-[11px] font-mono uppercase tracking-wider text-neutral-400">
-                      Reader Reactions
-                    </p>
-                    <p className="text-xs text-neutral-300 mt-0.5">
-                      React to this essay or send it straight to a study chamber.
-                    </p>
-                  </div>
-
-                  {onOpenSendToDiscussion && (
-                    <button
-                      type="button"
-                      onClick={() => onOpenSendToDiscussion()}
-                      className="min-h-[38px] px-4 py-1.5 rounded-full bg-white text-black text-xs font-semibold hover:bg-neutral-200 inline-flex items-center gap-1.5 cursor-pointer shrink-0"
-                    >
-                      <Forward className="w-3.5 h-3.5" />
-                      <span>Send to Discussion</span>
-                    </button>
-                  )}
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2">
-                  {(
-                    [
-                      {
-                        id: "applaud",
-                        label: "Applaud",
-                        count: reactions.applaud,
-                        icon: <ThumbsUp className="w-3.5 h-3.5" />,
-                      },
-                      {
-                        id: "insightful",
-                        label: "Insightful",
-                        count: reactions.insightful,
-                        icon: <Lightbulb className="w-3.5 h-3.5" />,
-                      },
-                      {
-                        id: "debate",
-                        label: "Debate",
-                        count: reactions.debate,
-                        icon: <Flame className="w-3.5 h-3.5" />,
-                      },
-                    ] as const
-                  ).map((item) => {
-                    const active = reactions.myReaction === item.id;
-                    return (
-                      <button
-                        key={item.id}
-                        type="button"
-                        disabled={reactingType !== null}
-                        onClick={() => void handleEditorialReaction(item.id)}
-                        aria-pressed={active}
-                        className={`min-h-[36px] px-3.5 py-1.5 rounded-full border text-xs font-medium inline-flex items-center gap-2 cursor-pointer transition-colors tabular-nums ${
-                          active
-                            ? "bg-white text-black border-white font-semibold"
-                            : "bg-black border-neutral-800 text-neutral-200 hover:border-white"
-                        }`}
-                      >
-                        {item.icon}
-                        <span>{item.label}</span>
-                        <span className={active ? "text-black/70 font-mono" : "text-neutral-400 font-mono"}>
-                          {item.count}
-                        </span>
-                      </button>
-                    );
-                  })}
-
-                  {onToggleQueue && (
-                    <button
-                      type="button"
-                      onClick={onToggleQueue}
-                      aria-pressed={isQueued}
-                      className={`min-h-[36px] px-3.5 py-1.5 rounded-full border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
-                        isQueued
-                          ? "bg-white text-black border-white font-semibold"
-                          : "bg-black border-neutral-800 text-neutral-300 hover:border-white"
-                      }`}
-                    >
-                      <ListPlus className="w-3.5 h-3.5" />
-                      <span>{isQueued ? "In Queue" : "Queue"}</span>
-                    </button>
-                  )}
-
-                  {onToggleReadComplete && (
-                    <button
-                      type="button"
-                      onClick={onToggleReadComplete}
-                      aria-pressed={isMarkedRead}
-                      className={`min-h-[36px] px-3.5 py-1.5 rounded-full border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
-                        isMarkedRead
-                          ? "bg-white text-black border-white font-semibold"
-                          : "bg-black border-neutral-800 text-neutral-300 hover:border-white"
-                      }`}
-                    >
-                      <CheckCircle2 className="w-3.5 h-3.5" />
-                      <span>{isMarkedRead ? "Read" : "Mark Read"}</span>
-                    </button>
-                  )}
-                </div>
-
-                {likeToDiscussOpen && onOpenSendToDiscussion && (
-                  <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-neutral-900 border border-neutral-700 text-xs">
-                    <span className="text-neutral-200">
-                      Liked this piece? Send it to a Chamber or peer thread to discuss.
-                    </span>
-                    <div className="flex items-center gap-2 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setLikeToDiscussOpen(false);
-                          onOpenSendToDiscussion();
-                        }}
-                        className="px-3 py-1 rounded-full bg-white text-black font-semibold hover:bg-neutral-200 cursor-pointer"
-                      >
-                        Discuss
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setLikeToDiscussOpen(false)}
-                        aria-label="Dismiss prompt"
-                        className="p-1 text-neutral-400 hover:text-white cursor-pointer"
-                      >
-                        <X className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  </div>
-                )}
-              </section>
 
               {/* Clickable Author Card */}
               <section
@@ -2155,8 +2143,8 @@ export function ReaderView({
                       <h3 className="font-display text-base font-semibold text-white">
                         {authorProfile.name}
                       </h3>
-                      <span className="px-2 py-0.5 rounded-full border border-neutral-700 text-[10px] font-mono text-neutral-300">
-                        {authorProfile.roleBadge}
+                      <span className="text-[11px] font-mono text-neutral-400">
+                        · {authorProfile.roleBadge}
                       </span>
                     </div>
                     <p className="text-xs text-neutral-400 mt-1 line-clamp-2 leading-relaxed">
@@ -2183,10 +2171,10 @@ export function ReaderView({
                 >
                   <div>
                     <p className="text-[11px] font-mono uppercase tracking-wider text-neutral-400">
-                      Chamber Debate Prompts
+                      Open Discussion Prompts
                     </p>
                     <h3 className="font-display text-lg font-semibold text-white mt-0.5">
-                      Start a Seminar Thread from This Essay
+                      Start a Conversation About This Essay
                     </h3>
                   </div>
 
@@ -2212,10 +2200,10 @@ export function ReaderView({
                               promptAngle: prompt.angle,
                             })
                           }
-                          className="min-h-[34px] px-3.5 py-1.5 rounded-full bg-white text-black text-xs font-semibold hover:bg-neutral-200 inline-flex items-center gap-1.5 cursor-pointer shrink-0 self-start sm:self-center"
+                          className="min-h-[34px] px-3.5 py-1.5 rounded-full bg-white text-black text-xs font-semibold hover:bg-neutral-200 inline-flex items-center gap-1.5 cursor-pointer shrink-0 self-start sm:self-center whitespace-nowrap"
                         >
                           <Forward className="w-3.5 h-3.5" />
-                          <span>Post to Topic</span>
+                          <span>Discuss This</span>
                         </button>
                       </div>
                     ))}
@@ -2229,6 +2217,50 @@ export function ReaderView({
                 allArticles={allArticles}
                 onOpenArticle={onOpenArticle}
               />
+
+              {/* Keep Reading: Next & Related Essays */}
+              {onOpenArticle && relatedArticles.length > 0 && (
+                <section
+                  aria-label="Keep reading related essays"
+                  className="mt-8 p-5 rounded-2xl border border-neutral-800 bg-neutral-950 space-y-4 print:hidden"
+                >
+                  <div>
+                    <p className="text-[11px] font-mono uppercase tracking-wider text-neutral-400">
+                      Keep Reading
+                    </p>
+                    <h3 className="font-display text-lg font-semibold text-white mt-0.5">
+                      More Essays to Explore
+                    </h3>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                    {relatedArticles.map((rel) => (
+                      <button
+                        key={rel.id}
+                        type="button"
+                        onClick={() => onOpenArticle(rel.id)}
+                        className="p-4 rounded-xl border border-neutral-800 bg-black hover:border-white text-left flex flex-col justify-between gap-3 cursor-pointer transition-colors"
+                      >
+                        <div className="space-y-1.5 min-w-0">
+                          <p className="text-[10px] font-mono uppercase tracking-wider text-neutral-400 truncate tabular-nums">
+                            {rel.column ?? rel.subject} · {rel.readTimeMinutes} min
+                          </p>
+                          <h4 className="font-display text-sm font-semibold text-white leading-snug line-clamp-2">
+                            {rel.title}
+                          </h4>
+                          <p className="text-xs text-neutral-400 line-clamp-2 leading-relaxed">
+                            {rel.abstract}
+                          </p>
+                        </div>
+                        <div className="pt-2 border-t border-neutral-900 flex items-center justify-between gap-2 text-[11px] text-neutral-300">
+                          <span className="truncate">{rel.author}</span>
+                          <ArrowRight className="w-3.5 h-3.5 text-white shrink-0" />
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                </section>
+              )}
 
               {/* Multi-Platform Social Publishing & Distribution */}
               <div className="mt-10 print:hidden">
@@ -2277,7 +2309,7 @@ export function ReaderView({
                 className="px-3 py-1.5 text-xs font-medium text-black dark:text-white border border-neutral-300 dark:border-neutral-700 rounded-md inline-flex items-center gap-1.5 cursor-pointer"
               >
                 <X className="w-3.5 h-3.5" />
-                <span>Close Study Aid</span>
+                <span>Close Reader Aid</span>
               </button>
             </div>
             <div className="flex-1 min-h-0">
@@ -2401,7 +2433,7 @@ export function ReaderView({
                     htmlFor="reader-fc-term"
                     className="text-xs font-medium text-neutral-300"
                   >
-                    Term or Concept
+                    Concept or Key Term
                   </label>
                   <button
                     type="button"
@@ -2418,7 +2450,7 @@ export function ReaderView({
                   type="text"
                   value={flashcardTerm}
                   onChange={(e) => setFlashcardTerm(e.target.value)}
-                  placeholder="Enter the legal term or concept..."
+                  placeholder="Enter the key term, concept, or idea..."
                   maxLength={240}
                   className="w-full px-3.5 min-h-[42px] text-sm bg-neutral-900 border border-neutral-700 rounded-xl text-white placeholder:text-neutral-500 focus:outline-none focus:border-white"
                 />
@@ -2429,14 +2461,14 @@ export function ReaderView({
                   htmlFor="reader-fc-def"
                   className="block text-xs font-medium text-neutral-300 mb-1.5"
                 >
-                  Definition / Legal Rule
+                  Plain Explanation / Definition
                 </label>
                 <textarea
                   id="reader-fc-def"
                   rows={4}
                   value={flashcardDefinition}
                   onChange={(e) => setFlashcardDefinition(e.target.value)}
-                  placeholder="Define the rule, principle, or test..."
+                  placeholder="Define the concept or takeaway clearly..."
                   maxLength={4000}
                   className="w-full px-3.5 py-2.5 text-sm bg-neutral-900 border border-neutral-700 rounded-xl text-white placeholder:text-neutral-500 focus:outline-none focus:border-white"
                 />
@@ -2447,7 +2479,7 @@ export function ReaderView({
                   htmlFor="reader-fc-ex"
                   className="block text-xs font-medium text-neutral-300 mb-1.5"
                 >
-                  Context / Citation (Optional)
+                  Context / Source (Optional)
                 </label>
                 <input
                   id="reader-fc-ex"
@@ -2486,6 +2518,226 @@ export function ReaderView({
                 </button>
               </div>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Quick Dictionary Working Modal */}
+      {dictionaryOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="reader-dict-title"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-xs print:hidden"
+          onClick={() => setDictionaryOpen(false)}
+        >
+          <div
+            className="w-full max-w-lg rounded-2xl bg-neutral-950 border border-neutral-800 shadow-2xl overflow-hidden flex flex-col max-h-[88vh]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Header: Title + Search Bar + Close */}
+            <div className="p-4 sm:p-5 bg-neutral-900 border-b border-neutral-800 space-y-3">
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2">
+                  <div className="w-8 h-8 rounded-full bg-white text-black flex items-center justify-center">
+                    <BookA className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <h2 id="reader-dict-title" className="font-display text-base sm:text-lg font-semibold text-white">
+                      Quick Dictionary
+                    </h2>
+                    <p className="text-[11px] text-neutral-400">
+                      Definitions, phonetics &amp; jurisprudential lexicon
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setDictionaryOpen(false)}
+                  aria-label="Close dictionary"
+                  className="p-1.5 rounded-lg text-neutral-400 hover:text-white hover:bg-neutral-800 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {/* Instant Search Bar */}
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (dictionaryInput.trim()) {
+                    void lookupWord(dictionaryInput);
+                  }
+                }}
+                className="flex items-center gap-2"
+              >
+                <div className="relative flex-1">
+                  <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-neutral-400 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={dictionaryInput}
+                    onChange={(e) => setDictionaryInput(e.target.value)}
+                    placeholder="Look up any word, legal term, or Latin maxim..."
+                    className="w-full pl-9 pr-3.5 py-2 text-sm bg-neutral-950 border border-neutral-700 rounded-xl text-white placeholder:text-neutral-500 focus:outline-none focus:border-white"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={!dictionaryInput.trim() || dictionaryLoading}
+                  className="px-4 py-2 rounded-xl bg-white text-black text-xs font-semibold hover:bg-neutral-200 disabled:opacity-40 cursor-pointer whitespace-nowrap"
+                >
+                  Search
+                </button>
+              </form>
+            </div>
+
+            {/* Content Body */}
+            <div className="p-5 overflow-y-auto space-y-4 flex-1">
+              {dictionaryLoading ? (
+                <div className="py-12 flex flex-col items-center justify-center gap-3 text-neutral-400">
+                  <Loader2 className="w-6 h-6 animate-spin text-white" />
+                  <p className="text-xs">Looking up definition...</p>
+                </div>
+              ) : dictionaryError ? (
+                <div className="py-8 text-center space-y-3">
+                  <p className="text-sm text-neutral-300">{dictionaryError}</p>
+                  <button
+                    type="button"
+                    onClick={() => void lookupWord(dictionaryWord || dictionaryInput || "Jurisprudence")}
+                    className="px-4 py-1.5 rounded-full border border-neutral-700 hover:border-white text-xs text-white cursor-pointer"
+                  >
+                    Retry Lookup
+                  </button>
+                </div>
+              ) : dictionaryEntry ? (
+                <div className="space-y-4">
+                  {/* Word title, pronunciation & audio playback */}
+                  <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-neutral-800">
+                    <div>
+                      <h3 className="font-display text-2xl sm:text-3xl font-bold text-white capitalize">
+                        {dictionaryEntry.word}
+                      </h3>
+                      {dictionaryEntry.phonetic && (
+                        <p className="font-mono text-xs text-neutral-400 mt-0.5">
+                          {dictionaryEntry.phonetic}
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => playWordAudio(dictionaryEntry.word, dictionaryEntry.audio)}
+                        title="Listen to pronunciation"
+                        aria-label="Listen to pronunciation"
+                        className={`min-h-[36px] px-3 rounded-full border border-neutral-700 hover:border-white text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer ${
+                          audioPlaying ? "bg-white text-black" : "text-white"
+                        }`}
+                      >
+                        <Volume2 className="w-3.5 h-3.5" />
+                        <span>Listen</span>
+                      </button>
+                      <span className="text-[10px] font-mono uppercase tracking-wider px-2 py-0.5 rounded-sm bg-neutral-900 border border-neutral-800 text-neutral-400">
+                        {dictionaryEntry.source === "dictionary" ? "Lexicon" : "Juris AI"}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Meanings by Part of Speech */}
+                  <div className="space-y-4">
+                    {dictionaryEntry.meanings.map((meaning, mIdx) => (
+                      <div key={mIdx} className="space-y-2">
+                        <span className="inline-block px-2.5 py-0.5 rounded-full bg-neutral-900 text-neutral-300 font-mono text-xs italic">
+                          {meaning.partOfSpeech}
+                        </span>
+                        <div className="space-y-3 pl-1">
+                          {meaning.definitions.map((def, dIdx) => (
+                            <div key={dIdx} className="text-sm">
+                              <p className="font-prose text-neutral-100 leading-relaxed">
+                                <span className="font-mono text-xs text-neutral-500 mr-2">
+                                  {dIdx + 1}.
+                                </span>
+                                {def.definition}
+                              </p>
+                              {def.example && (
+                                <p className="mt-1 pl-4 border-l-2 border-neutral-700 italic text-neutral-400 text-xs leading-relaxed">
+                                  “{def.example}”
+                                </p>
+                              )}
+                              {def.synonyms && def.synonyms.length > 0 && (
+                                <div className="mt-1.5 flex flex-wrap items-center gap-1.5 pl-4 text-xs">
+                                  <span className="text-[11px] text-neutral-500">Synonyms:</span>
+                                  {def.synonyms.map((syn, sIdx) => (
+                                    <button
+                                      key={sIdx}
+                                      type="button"
+                                      onClick={() => void lookupWord(syn)}
+                                      className="px-2 py-0.5 rounded-sm bg-neutral-900 hover:bg-neutral-800 text-neutral-300 text-[11px] underline cursor-pointer"
+                                    >
+                                      {syn}
+                                    </button>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
+            </div>
+
+            {/* Footer Quick Actions: Save as Flashcard or Note */}
+            {dictionaryEntry && (
+              <div className="p-3.5 sm:p-4 bg-neutral-900 border-t border-neutral-800 flex flex-wrap items-center justify-between gap-2.5 text-xs">
+                <span className="text-neutral-400 text-[11px]">
+                  Study aid for {article.title.slice(0, 32)}...
+                </span>
+                <div className="flex items-center gap-2">
+                  {onSaveFlashcard && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const firstDef = dictionaryEntry.meanings[0]?.definitions[0]?.definition || "Definition";
+                        onSaveFlashcard({
+                          id: `fc-dict-${Date.now()}`,
+                          articleId: article.id,
+                          articleTitle: article.title,
+                          term: dictionaryEntry.word,
+                          definition: firstDef,
+                          subject: article.subject || "Vocabulary",
+                          timesReviewed: 0,
+                          timesCorrect: 0,
+                          mastered: false,
+                          createdAt: new Date().toISOString(),
+                        });
+                        setFlashcardToast(`Saved "${dictionaryEntry.word}" to Flashcards!`);
+                        window.setTimeout(() => setFlashcardToast(null), 3000);
+                      }}
+                      className="px-3 py-1.5 rounded-full bg-white text-black font-semibold hover:bg-neutral-200 inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Layers className="w-3.5 h-3.5" />
+                      <span>Save as Flashcard</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const firstDef = dictionaryEntry.meanings[0]?.definitions[0]?.definition || "";
+                      handleSaveSelectionNote(`${dictionaryEntry.word}: ${firstDef}`);
+                      setFlashcardToast(`Saved definition to margin notes!`);
+                      window.setTimeout(() => setFlashcardToast(null), 3000);
+                    }}
+                    className="px-3 py-1.5 rounded-full border border-neutral-700 hover:border-white text-white font-medium inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <NotebookPen className="w-3.5 h-3.5" />
+                    <span>Save Note</span>
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         </div>
       )}

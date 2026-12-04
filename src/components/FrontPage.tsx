@@ -98,13 +98,44 @@ const SUBJECT_FILTERS: Array<"All" | LegalSubject> = [
 const EDITORIAL_DESKS: Array<{
   label: string;
   column: "All" | EditorialColumn;
+  description: string;
 }> = [
-  { label: "All Essays", column: "All" },
-  { label: "Guest Writers' Monday", column: "Guest Writers' Monday" },
-  { label: "Opinion Corner", column: "Opinion Corner" },
-  { label: "Constitutional & Rights", column: "Constitutional & Rights" },
-  { label: "Law, Tech & Practice", column: "Law, Tech & Practice" },
-  { label: "Casebook & Notes", column: "Casebook & Notes" },
+  {
+    label: "All Essays",
+    column: "All",
+    description:
+      "Essays on law, rights, technology, and public life — written clearly for both legal minds and everyday readers.",
+  },
+  {
+    label: "Guest Writers' Monday",
+    column: "Guest Writers' Monday",
+    description:
+      "Open perspectives from everyday citizens, professionals, students, and legal writers.",
+  },
+  {
+    label: "Opinion Corner",
+    column: "Opinion Corner",
+    description:
+      "Clear, principled viewpoints on unfolding legal, social, and civic debates.",
+  },
+  {
+    label: "Constitutional & Rights",
+    column: "Constitutional & Rights",
+    description:
+      "How constitutions, courts, and fundamental rights affect everyday people.",
+  },
+  {
+    label: "Law, Tech & Practice",
+    column: "Law, Tech & Practice",
+    description:
+      "AI, digital privacy, contracts, and how modern rules shape work and innovation.",
+  },
+  {
+    label: "Casebook & Notes",
+    column: "Casebook & Notes",
+    description:
+      "Landmark court decisions and complex legal ideas broken down step by step.",
+  },
 ];
 
 const PAGE_SIZE = 6;
@@ -425,7 +456,7 @@ export function FrontPage({
             )}
             <span>The Juris Review</span>
             <span aria-hidden="true">·</span>
-            <span>Legal Journal &amp; Counsel</span>
+            <span>Law, Society &amp; Ideas for Everyone</span>
           </div>
 
           <h1 className="font-display text-2xl sm:text-4xl lg:text-[2.5rem] font-semibold tracking-tight text-white leading-[1.12] text-balance break-words">
@@ -433,7 +464,7 @@ export function FrontPage({
           </h1>
 
           <p className="text-xs sm:text-sm text-neutral-300 font-serif italic leading-relaxed break-words">
-            Where the conversation becomes literature &middot; Dissecting the law, one publication at a time &middot; An annex of The Learned Conversation
+            Where the conversation becomes literature &middot; Dissecting the law, one publication at a time &middot; Open to lawyers and curious readers alike
           </p>
         </div>
 
@@ -618,13 +649,13 @@ export function FrontPage({
         <section className="p-5 sm:p-6 rounded-xl border border-neutral-800 bg-neutral-950 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="space-y-1 max-w-2xl">
             <h2 className="font-display text-lg sm:text-xl font-semibold text-white">
-              Your Personal Study Shelf
+              Your Personal Reading Shelf
             </h2>
             <p className="text-xs sm:text-sm text-neutral-400 leading-relaxed">
               Use <span className="font-semibold text-white">Add Case / Note</span>{" "}
-              to paste any court judgment, statute excerpt, or lecture handout (or upload{" "}
-              <span className="font-mono">.txt/.md</span>). Your pasted notes open in the TJR
-              reader with AI passage explanations, IRAC briefs, quizzes, and watermarked printing.
+              to paste any article, contract, policy document, court decision, or note (or upload{" "}
+              <span className="font-mono">.txt/.md</span>). Everything opens in the TJR
+              reader with plain-English explanations, summaries, audio listen, and printing.
             </p>
           </div>
           <button
@@ -633,7 +664,7 @@ export function FrontPage({
             className="min-h-[40px] px-4 py-2 rounded-full bg-white text-black text-xs font-semibold inline-flex items-center gap-1.5 hover:opacity-85 cursor-pointer shrink-0 self-start sm:self-auto"
           >
             <Plus className="w-3.5 h-3.5" />
-            <span>Add Case / Note</span>
+            <span>Add Reading / Note</span>
           </button>
         </section>
       )}
@@ -759,8 +790,8 @@ export function FrontPage({
                 setShowSearchDropdown(false);
               }
             }}
-            placeholder="Search articles, custom notes, flashcards..."
-            aria-label="Search articles, custom notes, or flashcards by title or content"
+            placeholder="Search essays, authors, topics, or notes..."
+            aria-label="Search essays, authors, topics, or custom notes"
             className={`w-full min-h-[42px] pl-10 py-2 text-xs sm:text-sm bg-neutral-950 border border-neutral-800 focus:border-white rounded-full text-white placeholder:text-neutral-500 focus:outline-none ${
               searchQuery ? "pr-10" : "pr-4"
             }`}
@@ -870,6 +901,12 @@ export function FrontPage({
           </button>
         </div>
       </section>
+
+      {(activeTab === "issue" || activeTab === "columns") && !isSearching && (
+        <p className="-mt-3 text-xs text-neutral-400 leading-relaxed">
+          {EDITORIAL_DESKS.find((d) => d.column === selectedDesk)?.description}
+        </p>
+      )}
 
       {isSearching && (
         <section className="space-y-3 -mt-3">
@@ -1112,7 +1149,7 @@ export function FrontPage({
             No {searchScope === "all" ? "matches" : searchScope} found for “{searchQuery.trim()}”
           </h2>
           <p className="text-sm text-neutral-400 max-w-md mx-auto leading-relaxed">
-            Try searching another legal term, article title, author, custom note, or flashcard phrase.
+            Try searching another topic, essay title, author, custom note, or flashcard.
           </p>
           <button
             type="button"
@@ -1229,13 +1266,13 @@ export function FrontPage({
           </h2>
           <p className="text-sm text-neutral-400 max-w-md mx-auto leading-relaxed">
             {activeTab === "custom"
-              ? "Paste a case judgment, statutory extract, or class outline to read and study it with TJR AI tools."
+              ? "Paste an article, contract, court decision, or reading note to read it with plain-English explanations and audio playback."
               : activeTab === "bookmarks"
                 ? readingListSubTab === "endorsed"
                   ? "Endorse essays with the thumbs-up icon while browsing to collect them here."
                   : readingListSubTab === "queued"
                     ? "Use the queue icon on any essay card to add it to your reading queue."
-                    : "Save or endorse essays while browsing to build your personal study docket here."
+                    : "Save or endorse essays while browsing to build your personal reading shelf here."
                 : "Try selecting another editorial desk or clearing your search query."}
           </p>
           {activeTab === "custom" ? (
@@ -1244,7 +1281,7 @@ export function FrontPage({
               onClick={onOpenImport}
               className="min-h-[40px] px-5 py-2 text-xs font-semibold rounded-full bg-white text-black cursor-pointer hover:opacity-85"
             >
-              Add Case / Note
+              Add Reading / Note
             </button>
           ) : (isSearching || selectedDesk !== "All" || subjectFilter !== "All") &&
             activeTab !== "bookmarks" ? (
@@ -1329,7 +1366,7 @@ export function FrontPage({
                     ·{" "}
                     <span className="tabular-nums">{leadArticle.readTimeMinutes} min read</span>
                     {leadArticle.approvedByName ? (
-                      <> · Ordered by {leadArticle.approvedByName}</>
+                      <> · Reviewed by {leadArticle.approvedByName}</>
                     ) : null}
                     {leadArticle.sharedPlatforms && leadArticle.sharedPlatforms.length > 0 ? (
                       <> · Shared on {leadArticle.sharedPlatforms.length} social page{leadArticle.sharedPlatforms.length === 1 ? "" : "s"}</>
@@ -1385,43 +1422,7 @@ export function FrontPage({
                       <Bookmark className="w-3.5 h-3.5 shrink-0" />
                     </button>
 
-                    {onToggleQueue && (
-                      <button
-                        type="button"
-                        onClick={() => onToggleQueue(leadArticle.id)}
-                        aria-pressed={queuedIds.includes(leadArticle.id)}
-                        aria-label={
-                          queuedIds.includes(leadArticle.id)
-                            ? "Remove from queue"
-                            : "Save to reading queue"
-                        }
-                        title={
-                          queuedIds.includes(leadArticle.id)
-                            ? "In Reading Queue"
-                            : "Save to Queue"
-                        }
-                        className={`min-w-[40px] min-h-[40px] p-2 rounded-full border cursor-pointer active:scale-[0.95] transition-all inline-flex items-center justify-center shrink-0 ${
-                          queuedIds.includes(leadArticle.id)
-                            ? "bg-white text-black border-white"
-                            : "border-neutral-800 bg-black text-neutral-300 hover:border-white hover:text-white"
-                        }`}
-                      >
-                        <ListPlus className="w-3.5 h-3.5 shrink-0" />
-                      </button>
-                    )}
-
-                    {onSendToDiscussion && (
-                      <button
-                        type="button"
-                        onClick={() => onSendToDiscussion(leadArticle)}
-                        aria-label="Send essay to discussion"
-                        title="Send to Discussion"
-                        className="min-w-[40px] min-h-[40px] p-2 rounded-full border border-neutral-800 bg-black text-neutral-300 hover:border-white hover:text-white cursor-pointer active:scale-[0.95] transition-all inline-flex items-center justify-center shrink-0"
-                      >
-                        <Forward className="w-3.5 h-3.5 shrink-0" />
-                      </button>
-                    )}
-                  </div>
+                    </div>
 
                   <button
                     type="button"
@@ -1486,7 +1487,7 @@ export function FrontPage({
                         </button>
                       ) : (
                         <div className="px-5 sm:px-6 pt-5 pb-3 border-b border-neutral-900 flex items-center justify-between gap-2 text-[10px] font-mono uppercase tracking-[0.18em] text-neutral-400">
-                          <span>Editorial Commentary</span>
+                          <span>{article.column ?? "Essay"}</span>
                           <span className="tabular-nums">{article.subject}</span>
                         </div>
                       )}
@@ -1522,7 +1523,7 @@ export function FrontPage({
                             article.author
                           )}
                           {article.approvedByName ? (
-                            <span> · By order of {article.approvedByName}</span>
+                            <span> · Reviewed by {article.approvedByName}</span>
                           ) : null}
                           {article.sharedPlatforms && article.sharedPlatforms.length > 0 ? (
                             <span> · {article.sharedPlatforms.length} social</span>
@@ -1538,25 +1539,7 @@ export function FrontPage({
                       </div>
                     </div>
 
-                    <div className="px-5 sm:px-6 pb-5 pt-2 space-y-3">
-                      {progress > 0 && (
-                        <div>
-                          <div className="flex items-center justify-between text-[10px] font-mono text-neutral-400 mb-1 tabular-nums">
-                            <span className="inline-flex items-center gap-1">
-                              {progress >= 95 && <CheckCheck className="w-3 h-3" />}
-                              <span>{progress >= 95 ? "Finished" : "Reading"}</span>
-                            </span>
-                            <span>{progress}%</span>
-                          </div>
-                          <div className="h-1 w-full bg-neutral-800 rounded-full overflow-hidden">
-                            <div
-                              className="h-full bg-white origin-left"
-                              style={{ transform: `scaleX(${Math.min(1, progress / 100)})` }}
-                            />
-                          </div>
-                        </div>
-                      )}
-
+                    <div className="px-5 sm:px-6 pb-5 pt-2">
                       <div className="pt-3 border-t border-neutral-900 flex items-center justify-between gap-2 w-full">
                         <div className="flex items-center gap-1.5 shrink-0">
                           <button
@@ -1564,6 +1547,7 @@ export function FrontPage({
                             onClick={() => onToggleEndorse(article.id)}
                             aria-pressed={isEndorsed}
                             aria-label={isEndorsed ? "Remove endorsement" : "Endorse essay"}
+                            title={isEndorsed ? "Endorsed" : "Endorse essay"}
                             className={`min-w-[38px] min-h-[38px] p-2 rounded-full border cursor-pointer active:scale-[0.95] transition-all inline-flex items-center justify-center shrink-0 ${
                               isEndorsed
                                 ? "bg-white text-black border-white"
@@ -1578,6 +1562,7 @@ export function FrontPage({
                             onClick={() => onToggleBookmark(article.id)}
                             aria-pressed={isBookmarked}
                             aria-label={isBookmarked ? "Remove bookmark" : "Bookmark essay"}
+                            title={isBookmarked ? "Saved" : "Save essay"}
                             className={`min-w-[38px] min-h-[38px] p-2 rounded-full border cursor-pointer active:scale-[0.95] transition-all inline-flex items-center justify-center shrink-0 ${
                               isBookmarked
                                 ? "bg-white text-black border-white"
@@ -1586,35 +1571,6 @@ export function FrontPage({
                           >
                             <Bookmark className="w-3.5 h-3.5" />
                           </button>
-
-                          {onToggleQueue && (
-                            <button
-                              type="button"
-                              onClick={() => onToggleQueue(article.id)}
-                              aria-pressed={queuedIds.includes(article.id)}
-                              aria-label={queuedIds.includes(article.id) ? "Remove from queue" : "Save to reading queue"}
-                              title={queuedIds.includes(article.id) ? "In Reading Queue" : "Save to Queue"}
-                              className={`min-w-[38px] min-h-[38px] p-2 rounded-full border cursor-pointer active:scale-[0.95] transition-all inline-flex items-center justify-center shrink-0 ${
-                                queuedIds.includes(article.id)
-                                  ? "bg-white text-black border-white"
-                                  : "border-neutral-800 bg-black text-neutral-300 hover:border-white hover:text-white"
-                              }`}
-                            >
-                              <ListPlus className="w-3.5 h-3.5" />
-                            </button>
-                          )}
-
-                          {onSendToDiscussion && (
-                            <button
-                              type="button"
-                              onClick={() => onSendToDiscussion(article)}
-                              aria-label="Send essay to discussion"
-                              title="Send to Discussion"
-                              className="min-w-[38px] min-h-[38px] p-2 rounded-full border border-neutral-800 bg-black text-neutral-300 hover:border-white hover:text-white cursor-pointer active:scale-[0.95] transition-all inline-flex items-center justify-center shrink-0"
-                            >
-                              <Forward className="w-3.5 h-3.5" />
-                            </button>
-                          )}
 
                           {article.isCustom && (
                             <button
@@ -1669,7 +1625,7 @@ export function FrontPage({
                           onClick={() => onOpenArticle(article.id)}
                           className="min-h-[38px] px-4 py-1.5 text-xs font-semibold rounded-full bg-white text-black hover:opacity-85 active:scale-[0.97] inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ml-auto transition-all"
                         >
-                          <span>Read</span>
+                          <span>Read Essay</span>
                           <ArrowRight className="w-3.5 h-3.5 shrink-0" />
                         </button>
                       </div>

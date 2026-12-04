@@ -157,22 +157,35 @@ function buildConfigForModel(
   return next;
 }
 
+function parseJsonResponse<T>(rawText: string | undefined, fallback: T): T {
+  const trimmed = (rawText ?? "").trim();
+  if (!trimmed) return fallback;
+  const unfenced = trimmed
+    .replace(/^```(?:json)?\s*/i, "")
+    .replace(/\s*```$/i, "")
+    .trim();
+  return JSON.parse(unfenced) as T;
+}
+
 type GenerateParams = Omit<Parameters<GoogleGenAI["models"]["generateContent"]>[0], "model">;
 type StreamParams = Omit<Parameters<GoogleGenAI["models"]["generateContentStream"]>[0], "model">;
 
 async function generateWithFallback(
   ai: GoogleGenAI,
   params: GenerateParams,
-  preferredModel = FAST_MODEL_NAME,
-  perAttemptTimeoutMs = 18000
+  preferredModel = MODEL_NAME,
+  perAttemptTimeoutMs = 45000
 ) {
+  const primary = ALLOWED_CHAT_MODELS.has(preferredModel)
+    ? preferredModel
+    : MODEL_NAME;
   const secondary =
-    preferredModel === FAST_MODEL_NAME ? MODEL_NAME : FAST_MODEL_NAME;
+    primary === MODEL_NAME ? FAST_MODEL_NAME : MODEL_NAME;
   const hasTools = Boolean((params.config as Record<string, unknown> | undefined)?.tools);
   const attempts: Array<{ model: string; stripTools: boolean; stripThinking: boolean }> = [
-    { model: preferredModel, stripTools: false, stripThinking: false },
+    { model: primary, stripTools: false, stripThinking: false },
     { model: secondary, stripTools: hasTools, stripThinking: false },
-    { model: FAST_MODEL_NAME, stripTools: true, stripThinking: true },
+    { model: MODEL_NAME, stripTools: true, stripThinking: true },
   ];
 
   let lastErr: unknown;
@@ -180,35 +193,36 @@ async function generateWithFallback(
     const attempt = attempts[i];
     if (i > 0 && isRateLimitedError(lastErr)) {
       const hintDelay = extractRetryDelayMs(lastErr);
-      await sleep(Math.min(250, Math.max(120, hintDelay)));
+      await sleep(Math.min(350, Math.max(150, hintDelay)));
     }
     const ac = new AbortController();
-    const timer = setTimeout(() => ac.abort(), perAttemptTimeoutMs);
+    let timeoutTimer: ReturnType<typeof setTimeout> | undefined;
     try {
       const baseConfig = (params.config as Record<string, unknown> | undefined) ?? {};
-      const result = await Promise.race([
-        ai.models.generateContent({
-          model: attempt.model,
-          ...params,
-          config: buildConfigForModel(
-            attempt.model,
-            { ...baseConfig, abortSignal: ac.signal },
-            attempt.stripTools,
-            attempt.stripThinking
-          ) as GenerateParams["config"],
-        }),
-        new Promise<never>((_, reject) =>
-          setTimeout(() => reject(new Error("ETIMEDOUT: AI request timed out")), perAttemptTimeoutMs + 300)
-        ),
-      ]);
-      clearTimeout(timer);
+      const sdkPromise = ai.models.generateContent({
+        model: attempt.model,
+        ...params,
+        config: buildConfigForModel(
+          attempt.model,
+          { ...baseConfig, abortSignal: ac.signal },
+          attempt.stripTools,
+          attempt.stripThinking
+        ) as GenerateParams["config"],
+      });
+      sdkPromise.catch(() => {});
+
+      const timeoutPromise = new Promise<never>((_, reject) => {
+        timeoutTimer = setTimeout(
+          () => reject(new Error("ETIMEDOUT: AI request timed out")),
+          perAttemptTimeoutMs
+        );
+      });
+
+      const result = await Promise.race([sdkPromise, timeoutPromise]);
       return result;
     } catch (err) {
-      clearTimeout(timer);
       ac.abort();
       lastErr = err;
-      const errMsg = err instanceof Error ? err.message : String(err);
-      console.warn(`generateWithFallback attempt ${i + 1} (${attempt.model}) failed:`, errMsg.slice(0, 220));
       const canRetry =
         isTimeoutOrAbortError(err) ||
         isTransientOrRateLimitError(err) ||
@@ -216,6 +230,10 @@ async function generateWithFallback(
         isInvalidArgumentError(err);
       if (!canRetry) {
         throw err;
+      }
+    } finally {
+      if (timeoutTimer !== undefined) {
+        clearTimeout(timeoutTimer);
       }
     }
   }
@@ -238,13 +256,13 @@ async function probeStreamWithFallback(
   }
 ): Promise<ProbedStream<Awaited<ReturnType<GoogleGenAI["models"]["generateContentStream"]>> extends AsyncIterable<infer C> ? C : never>> {
   const allowStrip = options?.allowToolStripFallback ?? true;
-  const firstChunkTimeoutMs = options?.firstChunkTimeoutMs ?? 12000;
+  const firstChunkTimeoutMs = options?.firstChunkTimeoutMs ?? 25000;
   const primary =
     options?.preferredModel && ALLOWED_CHAT_MODELS.has(options.preferredModel)
       ? options.preferredModel
-      : FAST_MODEL_NAME;
+      : MODEL_NAME;
   const secondary =
-    primary === FAST_MODEL_NAME ? MODEL_NAME : FAST_MODEL_NAME;
+    primary === MODEL_NAME ? FAST_MODEL_NAME : MODEL_NAME;
   const hasTools = Boolean((params.config as Record<string, unknown> | undefined)?.tools);
 
   const attempts: Array<{ model: string; stripTools: boolean; stripThinking: boolean }> = [
@@ -255,7 +273,7 @@ async function probeStreamWithFallback(
       stripThinking: false,
     },
     {
-      model: FAST_MODEL_NAME,
+      model: MODEL_NAME,
       stripTools: true,
       stripThinking: true,
     },
@@ -266,49 +284,57 @@ async function probeStreamWithFallback(
     const attempt = attempts[i];
     if (i > 0 && isRateLimitedError(lastErr)) {
       const hintDelay = extractRetryDelayMs(lastErr);
-      await sleep(Math.min(250, Math.max(120, hintDelay)));
+      await sleep(Math.min(350, Math.max(150, hintDelay)));
     }
     const ac = new AbortController();
-    const timer = setTimeout(() => ac.abort(), firstChunkTimeoutMs);
+    let openTimer: ReturnType<typeof setTimeout> | undefined;
+    let firstChunkTimer: ReturnType<typeof setTimeout> | undefined;
     try {
       const baseConfig = (params.config as Record<string, unknown> | undefined) ?? {};
+      const streamPromise = ai.models.generateContentStream({
+        model: attempt.model,
+        ...params,
+        config: buildConfigForModel(
+          attempt.model,
+          { ...baseConfig, abortSignal: ac.signal },
+          attempt.stripTools,
+          attempt.stripThinking
+        ) as StreamParams["config"],
+      });
+      streamPromise.catch(() => {});
+
       const stream = await Promise.race([
-        ai.models.generateContentStream({
-          model: attempt.model,
-          ...params,
-          config: buildConfigForModel(
-            attempt.model,
-            { ...baseConfig, abortSignal: ac.signal },
-            attempt.stripTools,
-            attempt.stripThinking
-          ) as StreamParams["config"],
+        streamPromise,
+        new Promise<never>((_, reject) => {
+          openTimer = setTimeout(() => reject(new Error("STREAM_OPEN_TIMEOUT")), firstChunkTimeoutMs);
         }),
-        new Promise<never>((_, reject) =>
-          setTimeout(() => reject(new Error("STREAM_OPEN_TIMEOUT")), firstChunkTimeoutMs)
-        ),
       ]);
+      if (openTimer !== undefined) {
+        clearTimeout(openTimer);
+        openTimer = undefined;
+      }
+
       const iterator = stream[Symbol.asyncIterator]();
+      const firstPromise = iterator.next();
+      firstPromise.catch(() => {});
+
       const firstResult = await Promise.race([
-        iterator.next(),
-        new Promise<never>((_, reject) =>
-          setTimeout(() => reject(new Error("STREAM_FIRST_CHUNK_TIMEOUT")), firstChunkTimeoutMs)
-        ),
+        firstPromise,
+        new Promise<never>((_, reject) => {
+          firstChunkTimer = setTimeout(
+            () => reject(new Error("STREAM_FIRST_CHUNK_TIMEOUT")),
+            firstChunkTimeoutMs
+          );
+        }),
       ]);
-      clearTimeout(timer);
       return {
         iterator,
         firstResult,
         abort: () => ac.abort(),
       };
     } catch (err) {
-      clearTimeout(timer);
       ac.abort();
       lastErr = err;
-      const errMsg = err instanceof Error ? err.message : String(err);
-      console.warn(
-        `Stream attempt ${i + 1} (${attempt.model}, stripTools=${attempt.stripTools}, stripThinking=${attempt.stripThinking}) failed:`,
-        errMsg.slice(0, 220)
-      );
       const canRetry =
         isTimeoutOrAbortError(err) ||
         isTransientOrRateLimitError(err) ||
@@ -317,13 +343,24 @@ async function probeStreamWithFallback(
       if (!canRetry) {
         throw err;
       }
+    } finally {
+      if (openTimer !== undefined) clearTimeout(openTimer);
+      if (firstChunkTimer !== undefined) clearTimeout(firstChunkTimer);
     }
   }
   throw lastErr;
 }
 
-function initSseStream(req: Request, res: Response): { cleanup: () => void; isClosed: () => boolean } {
+function initSseStream(
+  _req: Request,
+  res: Response
+): {
+  cleanup: () => void;
+  isClosed: () => boolean;
+  onAbort: (cb: () => void) => void;
+} {
   let closed = false;
+  const abortCallbacks = new Set<() => void>();
   res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
   res.setHeader("Cache-Control", "no-cache, no-transform");
   res.setHeader("Connection", "keep-alive");
@@ -340,14 +377,30 @@ function initSseStream(req: Request, res: Response): { cleanup: () => void; isCl
   const onClose = () => {
     closed = true;
     clearInterval(keepalive);
+    for (const cb of abortCallbacks) {
+      try {
+        cb();
+      } catch {
+        // Ignore stream abort callback errors
+      }
+    }
+    abortCallbacks.clear();
   };
   res.on("close", onClose);
 
   return {
     isClosed: () => closed || res.writableEnded,
+    onAbort: (cb: () => void) => {
+      if (closed || res.writableEnded) {
+        cb();
+      } else {
+        abortCallbacks.add(cb);
+      }
+    },
     cleanup: () => {
       clearInterval(keepalive);
       res.off("close", onClose);
+      abortCallbacks.clear();
     },
   };
 }
@@ -1265,11 +1318,11 @@ async function startServer() {
         },
       });
 
-      const parsed = JSON.parse((response.text ?? "{}").trim());
+      const parsed = parseJsonResponse(response.text, {});
       res.json(parsed);
     } catch (err) {
-      const { status, message } = formatGeminiError(err);
-      res.status(status).json({ error: message });
+      const { status, message, code } = formatGeminiError(err);
+      res.status(status).json({ error: message, code });
     }
   });
 
@@ -1308,9 +1361,8 @@ async function startServer() {
         {
           contents: promptParts,
           config: {
-            maxOutputTokens: 1600,
             systemInstruction:
-              "You are an expert legal editor and law tutor for The Juris Review. Distill lengthy judgments, statutes, contracts, or scholarly articles into a crisp, easy-to-understand plain-English summary strictly grounded in the provided text. Highlight the essential key points and distinct legal arguments or counter-arguments without inventing facts outside the source.",
+              "You are an expert legal editor and law tutor for The Juris Review. Distill lengthy judgments, statutes, contracts, or scholarly articles into a crisp, easy-to-understand plain-English summary strictly grounded in the provided text. Keep the plainSummary to 3-5 sentences, keyPoints to 4-7 concise bullet items, legalArguments to 2-5 concise items, and bottomLineTakeaway to one clear sentence, without inventing facts outside the source.",
             responseMimeType: "application/json",
             responseSchema: {
               type: Type.OBJECT,
@@ -1361,10 +1413,11 @@ async function startServer() {
             },
           },
         },
-        FAST_MODEL_NAME
+        MODEL_NAME,
+        55000
       );
 
-      const parsed = JSON.parse((response.text ?? "{}").trim());
+      const parsed = parseJsonResponse(response.text, {});
       res.json(parsed);
     } catch (err) {
       const { status, message, code } = formatGeminiError(err);
@@ -1387,43 +1440,48 @@ async function startServer() {
       }
 
       const ai = getGeminiClient();
-      const response = await generateWithFallback(ai, {
-        contents: `Title: ${title ?? "Untitled"}\nCitation: ${citation ?? "N/A"}\nSubject: ${subject ?? "Law"}\n\nText:\n${fullText.slice(0, 60000)}`,
-        config: {
-          systemInstruction:
-            "You are a law school academic tutor helping a student prepare a seminar case brief from a reading in The Juris Review. Produce a rigorous, exam-ready IRAC brief grounded strictly in the provided text.",
-          responseMimeType: "application/json",
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              issue: {
-                type: Type.STRING,
-                description: "The central legal question or doctrinal tension framed crisply.",
+      const response = await generateWithFallback(
+        ai,
+        {
+          contents: `Title: ${title ?? "Untitled"}\nCitation: ${citation ?? "N/A"}\nSubject: ${subject ?? "Law"}\n\nText:\n${fullText.slice(0, 60000)}`,
+          config: {
+            systemInstruction:
+              "You are a law school academic tutor helping a student prepare a seminar case brief from a reading in The Juris Review. Produce a rigorous, exam-ready IRAC brief grounded strictly in the provided text.",
+            responseMimeType: "application/json",
+            responseSchema: {
+              type: Type.OBJECT,
+              properties: {
+                issue: {
+                  type: Type.STRING,
+                  description: "The central legal question or doctrinal tension framed crisply.",
+                },
+                rule: {
+                  type: Type.STRING,
+                  description: "The governing legal standard, constitutional/statutory rule, or principle.",
+                },
+                application: {
+                  type: Type.STRING,
+                  description: "How the court or author applies the rule to the facts, tensions, or policy considerations.",
+                },
+                conclusion: {
+                  type: Type.STRING,
+                  description: "The holding, normative takeaway, or doctrinal synthesis.",
+                },
+                keyPrecedents: {
+                  type: Type.ARRAY,
+                  items: { type: Type.STRING },
+                  description: "Up to 5 key authorities, cases, or statutes referenced in the text.",
+                },
               },
-              rule: {
-                type: Type.STRING,
-                description: "The governing legal standard, constitutional/statutory rule, or principle.",
-              },
-              application: {
-                type: Type.STRING,
-                description: "How the court or author applies the rule to the facts, tensions, or policy considerations.",
-              },
-              conclusion: {
-                type: Type.STRING,
-                description: "The holding, normative takeaway, or doctrinal synthesis.",
-              },
-              keyPrecedents: {
-                type: Type.ARRAY,
-                items: { type: Type.STRING },
-                description: "Up to 5 key authorities, cases, or statutes referenced in the text.",
-              },
+              required: ["issue", "rule", "application", "conclusion", "keyPrecedents"],
             },
-            required: ["issue", "rule", "application", "conclusion", "keyPrecedents"],
           },
         },
-      });
+        MODEL_NAME,
+        55000
+      );
 
-      const parsed = JSON.parse((response.text ?? "{}").trim());
+      const parsed = parseJsonResponse(response.text, {});
       res.json(parsed);
     } catch (err) {
       const { status, message, code } = formatGeminiError(err);
@@ -1445,39 +1503,44 @@ async function startServer() {
       }
 
       const ai = getGeminiClient();
-      const response = await generateWithFallback(ai, {
-        contents: `Title: ${title ?? "Untitled"}\nCitation: ${citation ?? "N/A"}\n\nText:\n${fullText.slice(0, 60000)}`,
-        config: {
-          systemInstruction:
-            "You are a law professor writing 4 seminar comprehension and issue-spotting multiple-choice questions for students who just read this text in The Juris Review. Ensure every question tests genuine doctrinal understanding rather than trivial memorization, and provide a concise explanation citing the relevant reasoning in the text.",
-          responseMimeType: "application/json",
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              questions: {
-                type: Type.ARRAY,
-                items: {
-                  type: Type.OBJECT,
-                  properties: {
-                    id: { type: Type.STRING },
-                    prompt: { type: Type.STRING },
-                    options: {
-                      type: Type.ARRAY,
-                      items: { type: Type.STRING },
+      const response = await generateWithFallback(
+        ai,
+        {
+          contents: `Title: ${title ?? "Untitled"}\nCitation: ${citation ?? "N/A"}\n\nText:\n${fullText.slice(0, 60000)}`,
+          config: {
+            systemInstruction:
+              "You are a law professor writing 4 seminar comprehension and issue-spotting multiple-choice questions for students who just read this text in The Juris Review. Ensure every question tests genuine doctrinal understanding rather than trivial memorization, and provide a concise explanation citing the relevant reasoning in the text.",
+            responseMimeType: "application/json",
+            responseSchema: {
+              type: Type.OBJECT,
+              properties: {
+                questions: {
+                  type: Type.ARRAY,
+                  items: {
+                    type: Type.OBJECT,
+                    properties: {
+                      id: { type: Type.STRING },
+                      prompt: { type: Type.STRING },
+                      options: {
+                        type: Type.ARRAY,
+                        items: { type: Type.STRING },
+                      },
+                      correctIndex: { type: Type.INTEGER },
+                      explanation: { type: Type.STRING },
                     },
-                    correctIndex: { type: Type.INTEGER },
-                    explanation: { type: Type.STRING },
+                    required: ["id", "prompt", "options", "correctIndex", "explanation"],
                   },
-                  required: ["id", "prompt", "options", "correctIndex", "explanation"],
                 },
               },
+              required: ["questions"],
             },
-            required: ["questions"],
           },
         },
-      });
+        MODEL_NAME,
+        55000
+      );
 
-      const parsed = JSON.parse((response.text ?? '{"questions":[]}').trim());
+      const parsed = parseJsonResponse(response.text, { questions: [] });
       res.json(parsed);
     } catch (err) {
       const { status, message, code } = formatGeminiError(err);
@@ -1543,8 +1606,9 @@ async function startServer() {
               "You are the Socratic Study Tutor for The Juris Review (TJR). Answer directly from sentence one with zero filler preamble. Handle everyday questions warmly and briefly, and help law students master the assigned reading by grounding legal answers in the provided text, citing sections or precedents when relevant. When the student uploads pictures, read every detail accurately and integrate it immediately.",
           },
         },
-        { preferredModel: FAST_MODEL_NAME, firstChunkTimeoutMs: 12000 }
+        { preferredModel: MODEL_NAME, firstChunkTimeoutMs: 25000 }
       );
+      sse.onAbort(() => probed.abort());
 
       if (!probed.firstResult.done && !sse.isClosed()) {
         const t = probed.firstResult.value.text;
@@ -1604,7 +1668,7 @@ async function startServer() {
         },
       ];
 
-      const response = await generateWithFallback(ai, { contents }, FAST_MODEL_NAME);
+      const response = await generateWithFallback(ai, { contents }, MODEL_NAME, 55000);
 
       const transcript = (response.text ?? "").trim();
       res.json({ transcript });
@@ -1715,15 +1779,16 @@ async function startServer() {
             },
           },
         },
-        FAST_MODEL_NAME
+        MODEL_NAME,
+        55000
       );
 
-      const parsed = JSON.parse((response.text ?? "{}").trim()) as {
+      const parsed = parseJsonResponse<{
         title?: string;
         filenameSlug?: string;
         summary?: string;
         content?: string;
-      };
+      }>(response.text, {});
 
       const docTitle = (parsed.title || cleanPrompt).trim().slice(0, 140);
       const rawContent = (parsed.content || "").trim();
@@ -1837,7 +1902,7 @@ async function startServer() {
 
       const ai = getGeminiClient();
       const baseModel =
-        modelTier && ALLOWED_CHAT_MODELS.has(modelTier) ? modelTier : FAST_MODEL_NAME;
+        modelTier && ALLOWED_CHAT_MODELS.has(modelTier) ? modelTier : MODEL_NAME;
       const selectedModel = deepThink ? MODEL_NAME : baseModel;
       const effectiveMsg =
         trimmedMsg ||
@@ -1957,54 +2022,75 @@ async function startServer() {
           searchTools.push({ urlContext: {} });
         }
         const searchAc = new AbortController();
-        const searchTimer = setTimeout(() => searchAc.abort(), 12000);
+        sse.onAbort(() => searchAc.abort());
+        let searchOpenTimer: ReturnType<typeof setTimeout> | undefined;
+        let searchFirstTimer: ReturnType<typeof setTimeout> | undefined;
+        let searchChunkTimer: ReturnType<typeof setTimeout> | undefined;
         try {
+          const searchStreamPromise = ai.models.generateContentStream({
+            model: selectedModel,
+            contents,
+            config: buildConfigForModel(selectedModel, {
+              systemInstruction,
+              tools: searchTools,
+              abortSignal: searchAc.signal,
+              ...thinkingOverride,
+            }) as StreamParams["config"],
+          });
+          searchStreamPromise.catch(() => {});
+
           const searchStream = await Promise.race([
-            ai.models.generateContentStream({
-              model: selectedModel,
-              contents,
-              config: buildConfigForModel(selectedModel, {
-                systemInstruction,
-                tools: searchTools,
-                abortSignal: searchAc.signal,
-                ...thinkingOverride,
-              }) as StreamParams["config"],
+            searchStreamPromise,
+            new Promise<never>((_, reject) => {
+              searchOpenTimer = setTimeout(() => reject(new Error("SEARCH_TIMEOUT")), 20000);
             }),
-            new Promise<never>((_, reject) =>
-              setTimeout(() => reject(new Error("SEARCH_TIMEOUT")), 12000)
-            ),
           ]);
+          if (searchOpenTimer !== undefined) {
+            clearTimeout(searchOpenTimer);
+            searchOpenTimer = undefined;
+          }
 
           const iterator = searchStream[Symbol.asyncIterator]();
+          const firstSearchPromise = iterator.next();
+          firstSearchPromise.catch(() => {});
+
           const firstResult = await Promise.race([
-            iterator.next(),
-            new Promise<never>((_, reject) =>
-              setTimeout(() => reject(new Error("SEARCH_FIRST_CHUNK_TIMEOUT")), 12000)
-            ),
+            firstSearchPromise,
+            new Promise<never>((_, reject) => {
+              searchFirstTimer = setTimeout(() => reject(new Error("SEARCH_FIRST_CHUNK_TIMEOUT")), 20000);
+            }),
           ]);
-          clearTimeout(searchTimer);
+          if (searchFirstTimer !== undefined) {
+            clearTimeout(searchFirstTimer);
+            searchFirstTimer = undefined;
+          }
 
           if (!firstResult.done && !sse.isClosed()) {
             usedSearch = true;
             emitChunk(firstResult.value);
             while (!sse.isClosed()) {
+              const nextSearchPromise = iterator.next();
+              nextSearchPromise.catch(() => {});
               const next = await Promise.race([
-                iterator.next(),
-                new Promise<never>((_, reject) =>
-                  setTimeout(() => reject(new Error("SEARCH_CHUNK_TIMEOUT")), 15000)
-                ),
+                nextSearchPromise,
+                new Promise<never>((_, reject) => {
+                  searchChunkTimer = setTimeout(() => reject(new Error("SEARCH_CHUNK_TIMEOUT")), 25000);
+                }),
               ]);
+              if (searchChunkTimer !== undefined) {
+                clearTimeout(searchChunkTimer);
+                searchChunkTimer = undefined;
+              }
               if (next.done) break;
               emitChunk(next.value);
             }
           }
-        } catch (searchErr) {
-          clearTimeout(searchTimer);
+        } catch {
           searchAc.abort();
-          console.warn(
-            "Web search/URL grounding skipped or timed out, streaming direct answer:",
-            searchErr instanceof Error ? searchErr.message : String(searchErr)
-          );
+        } finally {
+          if (searchOpenTimer !== undefined) clearTimeout(searchOpenTimer);
+          if (searchFirstTimer !== undefined) clearTimeout(searchFirstTimer);
+          if (searchChunkTimer !== undefined) clearTimeout(searchChunkTimer);
         }
       }
 
@@ -2024,9 +2110,10 @@ async function startServer() {
             {
               allowToolStripFallback: true,
               preferredModel: selectedModel,
-              firstChunkTimeoutMs: 12000,
+              firstChunkTimeoutMs: deepThink ? 35000 : 25000,
             }
           );
+          sse.onAbort(() => probed?.abort());
 
           const { iterator, firstResult } = probed;
           if (!firstResult.done && !sse.isClosed()) {
@@ -2040,10 +2127,6 @@ async function startServer() {
         } catch (streamErr) {
           probed?.abort();
           primaryStreamErr = streamErr;
-          console.warn(
-            "Primary Gemini stream failed or yielded no text, attempting non-streaming recovery:",
-            streamErr instanceof Error ? streamErr.message : String(streamErr)
-          );
         }
       }
 
@@ -2057,7 +2140,8 @@ async function startServer() {
                 systemInstruction,
               },
             },
-            selectedModel
+            selectedModel,
+            45000
           );
           const fallbackText = (recovery.text ?? "").trim();
           if (fallbackText) {

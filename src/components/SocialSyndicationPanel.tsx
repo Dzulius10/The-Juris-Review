@@ -111,19 +111,6 @@ export function SocialSyndicationPanel({
                 : `Copy All ${SOCIAL_PLATFORM_SPECS.length} Social Posts`}
             </span>
           </button>
-
-          <button
-            type="button"
-            onClick={() => void copyTextSafely(shareUrl, "link")}
-            className="px-3 py-1.5 rounded-full border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-black text-xs font-medium text-black dark:text-white hover:border-black dark:hover:border-white inline-flex items-center gap-1.5 cursor-pointer"
-          >
-            {copiedPlatform === "link" ? (
-              <Check className="w-3.5 h-3.5" />
-            ) : (
-              <Copy className="w-3.5 h-3.5" />
-            )}
-            <span>{copiedPlatform === "link" ? "Link Copied" : "Copy Essay Link"}</span>
-          </button>
         </div>
       </div>
 
