@@ -106,6 +106,9 @@ function mergeUserAccountPatch(prevPayload, nextPayload) {
 }
 
 async function enqueuePendingWrite(entry) {
+  if (!entry || typeof entry.uid !== "string" || !entry.uid.trim()) {
+    return null;
+  }
   const db = await openSyncDb();
   const existingRows = await getAllPendingWrites();
 

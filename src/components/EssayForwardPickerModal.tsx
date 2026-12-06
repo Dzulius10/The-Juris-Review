@@ -5,7 +5,6 @@ import {
   Check,
   Crown,
   Forward,
-  Hash,
   Loader2,
   MessageCircle,
   Plus,
@@ -33,6 +32,7 @@ import {
   PrivateDiscussionThread,
   StudentProfile,
 } from "../types/journal";
+import { tjrLogoUrl } from "../assets/media";
 import { buildEssayAttachment } from "../utils/articleText";
 import { EssayLinkPreviewCard } from "./EssayLinkPreviewCard";
 
@@ -648,23 +648,29 @@ export function EssayForwardPickerModal({
                                 : "bg-transparent border-transparent hover:bg-neutral-900/60"
                             }`}
                           >
-                            <span
-                              className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 border ${
-                                item.kind === "chamber"
-                                  ? "bg-white text-black border-white"
-                                  : "bg-neutral-900 text-neutral-200 border-neutral-700"
-                              }`}
-                            >
-                              {item.kind === "chamber" ? (
-                                <Crown className="w-3.5 h-3.5" />
-                              ) : item.groupLabel === "Group Chats" ? (
-                                <Users className="w-3.5 h-3.5" />
-                              ) : item.kind === "private" ? (
-                                <MessageCircle className="w-3.5 h-3.5" />
-                              ) : (
-                                <Hash className="w-3.5 h-3.5" />
-                              )}
-                            </span>
+                            {item.kind === "public" ? (
+                              <img
+                                src={tjrLogoUrl}
+                                alt={item.title}
+                                className="w-8 h-8 rounded-full object-cover shrink-0 border border-neutral-700 bg-neutral-900"
+                              />
+                            ) : (
+                              <span
+                                className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 border ${
+                                  item.kind === "chamber"
+                                    ? "bg-white text-black border-white"
+                                    : "bg-neutral-900 text-neutral-200 border-neutral-700"
+                                }`}
+                              >
+                                {item.kind === "chamber" ? (
+                                  <Crown className="w-3.5 h-3.5" />
+                                ) : item.groupLabel === "Group Chats" ? (
+                                  <Users className="w-3.5 h-3.5" />
+                                ) : (
+                                  <MessageCircle className="w-3.5 h-3.5" />
+                                )}
+                              </span>
+                            )}
 
                             <div className="min-w-0 flex-1">
                               <div className="flex items-center gap-2">

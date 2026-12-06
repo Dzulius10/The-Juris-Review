@@ -20,20 +20,20 @@ export function useBackgroundSync(uid?: string | null) {
   }, []);
 
   const scopedItems = useMemo(() => {
-    if (!uid) return rawStatus.items;
-    return rawStatus.items.filter((item) => !item.uid || item.uid === uid);
+    if (!uid) return [];
+    return rawStatus.items.filter((item) => item.uid === uid);
   }, [rawStatus.items, uid]);
 
   return {
     items: scopedItems,
     pendingCount: scopedItems.length,
-    isSyncing: rawStatus.isSyncing,
+    isSyncing: Boolean(uid) && rawStatus.isSyncing,
     swReady: rawStatus.swReady,
     lastSyncedAt: rawStatus.lastSyncedAt,
     lastSyncedCount: rawStatus.lastSyncedCount,
     lastError: rawStatus.lastError,
-    retryNow: () => triggerBackgroundSync("manual-retry", true, uid),
+    retryNow: () => (uid ? triggerBackgroundSync("manual-retry", true, uid) : Promise.resolve()),
     removeItem: (id: string) => removeQueuedWrite(id),
-    clearAll: () => clearQueuedWrites(uid),
+    clearAll: () => (uid ? clearQueuedWrites(uid) : Promise.resolve()),
   };
 }

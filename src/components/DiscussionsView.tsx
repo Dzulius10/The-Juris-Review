@@ -137,6 +137,7 @@ import {
   PrivateDiscussionThread,
   StudentProfile,
 } from "../types/journal";
+import { tjrLogoUrl } from "../assets/media";
 import { buildEssayAttachment, extractEssayLinkIds } from "../utils/articleText";
 import { cropAvatarToDataUrl } from "../utils/avatarCrop";
 import {
@@ -4498,7 +4499,7 @@ export function DiscussionsView({
         subtitle: `${activeThread.category}${
           activeThread.adminsOnly ? " · Admins Only" : ""
         }`,
-        avatarUrl: creatorLive?.avatarUrl,
+        avatarUrl: tjrLogoUrl,
         canDelete: activeThread.creatorUid === profile.uid || profile.role === "founder",
         isCreator: isCurrentUserAdmin,
       };
@@ -6076,29 +6077,11 @@ export function DiscussionsView({
                         }`}
                       >
                         <div className="relative shrink-0">
-                          <button
-                            type="button"
-                            onPointerDown={(e) => e.stopPropagation()}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              openMemberProfile({
-                                uid: thread.creatorUid,
-                                displayName: thread.creatorName,
-                                track: thread.creatorTrack,
-                                country: thread.creatorCountry,
-                                avatarUrl: creatorLive?.avatarUrl,
-                              });
-                            }}
-                            title={`View ${thread.creatorName}'s info`}
-                            aria-label={`View ${thread.creatorName}'s info`}
-                            className="rounded-full cursor-pointer hover:opacity-85 transition-opacity block"
-                          >
-                            <MemberAvatar
-                              name={thread.creatorName}
-                              avatarUrl={creatorLive?.avatarUrl}
-                              size="lg"
-                            />
-                          </button>
+                          <MemberAvatar
+                            name={thread.title}
+                            avatarUrl={tjrLogoUrl}
+                            size="lg"
+                          />
                           <span
                             className="absolute -bottom-0.5 -right-0.5 w-4 h-4 rounded-full bg-neutral-950 border border-neutral-700 text-neutral-300 flex items-center justify-center pointer-events-none"
                             title={thread.category}
@@ -10433,7 +10416,9 @@ export function DiscussionsView({
                           className="absolute bottom-1 right-1 w-4 h-4 rounded-full bg-white border-2 border-neutral-950"
                         />
                       )}
-                      {!activeHeaderInfo.isDm && canCurrentUserEditGroupInfo && (
+                      {!activeHeaderInfo.isDm &&
+                        activeHeaderInfo.kind !== "public" &&
+                        canCurrentUserEditGroupInfo && (
                         <button
                           type="button"
                           disabled={uploadingGroupAvatar}

@@ -48,7 +48,6 @@ import {
   saveUserFlashcard,
   saveUserNote,
   sendPasswordReset,
-  sendVerificationToCurrentUser,
   signInWithEmail,
   signOutAccount,
   submitEssayForApproval,
@@ -186,7 +185,6 @@ export default function App() {
     null
   );
   const [moderationNowMs, setModerationNowMs] = useState(() => Date.now());
-  const [emailVerified, setEmailVerified] = useState(true);
   const [authError, setAuthError] = useState<string | null>(null);
   const [authNotice, setAuthNotice] = useState<string | null>(null);
   const [dailyGoalMinutes, setDailyGoalMinutes] = useState<number>(() =>
@@ -356,7 +354,11 @@ export default function App() {
     let unsubDiscussions: (() => void) | null = null;
     let unsubModeration: (() => void) | null = null;
 
+    let authGeneration = 0;
+    let disposed = false;
+
     const unsubAuth = onAuthStateChanged(auth, async (user) => {
+      const generation = ++authGeneration;
       if (unsubNotes) {
         unsubNotes();
         unsubNotes = null;
@@ -396,12 +398,10 @@ export default function App() {
         setFounderNotices([]);
         setMySubmissions([]);
         setRecentThreads([]);
-        setEmailVerified(true);
         setAuthReady(true);
         return;
       }
 
-      setEmailVerified(user.emailVerified);
       const pendingIntent = pendingAuthIntentRef.current;
       pendingAuthIntentRef.current = null;
 
@@ -422,6 +422,8 @@ export default function App() {
           },
           pendingIntent
         );
+
+        if (disposed || generation !== authGeneration) return;
 
         const resolvedProfile = snapshot.profile;
 
@@ -643,6 +645,7 @@ export default function App() {
           void triggerBackgroundSync("auth-restored", true, user.uid);
         }
       } catch (err) {
+        if (disposed || generation !== authGeneration) return;
         const msg = err instanceof Error ? err.message : String(err);
         if (
           msg.includes("ROLE_NOT_AUTHORIZED:") ||
@@ -658,11 +661,14 @@ export default function App() {
         }
         setAuthError(formatFriendlyAuthError(err));
       } finally {
-        setAuthReady(true);
+        if (!disposed && generation === authGeneration) {
+          setAuthReady(true);
+        }
       }
     });
 
     return () => {
+      disposed = true;
       unsubAuth();
       if (unsubNotes) unsubNotes();
       if (unsubFlashcards) unsubFlashcards();
@@ -1642,7 +1648,6 @@ export default function App() {
         <div className="min-h-screen w-full min-w-0 overflow-x-hidden flex flex-col bg-black text-white">
           <AuthView
             profile={null}
-            emailVerified={emailVerified}
             authError={authError}
             authNotice={authNotice}
             initialMode={authMode}
@@ -1651,13 +1656,12 @@ export default function App() {
             onCreateEmailAccount={handleCreateEmailAccount}
             onSignInEmail={handleSignInEmail}
             onResetPassword={sendPasswordReset}
-            onResendVerification={sendVerificationToCurrentUser}
             onSaveProfile={handleSaveProfile}
             onSignOut={handleSignOut}
             onDeleteAccount={handleDeleteAccount}
             onSelectTab={handleSelectTab}
           />
-          <OfflineIndicator />
+          <OfflineIndicator uid={null} />
         </div>
       </MotionConfig>
     );
@@ -1876,7 +1880,6 @@ export default function App() {
           ) : activeTab === "account" ? (
             <AuthView
               profile={profile}
-              emailVerified={emailVerified}
               authError={authError}
               authNotice={authNotice}
               initialMode={authMode}
@@ -1887,7 +1890,6 @@ export default function App() {
               onCreateEmailAccount={handleCreateEmailAccount}
               onSignInEmail={handleSignInEmail}
               onResetPassword={sendPasswordReset}
-              onResendVerification={sendVerificationToCurrentUser}
               onSaveProfile={handleSaveProfile}
               onSignOut={handleSignOut}
               onDeleteAccount={handleDeleteAccount}

@@ -26,7 +26,6 @@ import { AppNavTab } from "./TopBar";
 
 interface AuthViewProps {
   profile: StudentProfile | null;
-  emailVerified: boolean;
   authError: string | null;
   authNotice?: string | null;
   initialMode?: "login" | "signup";
@@ -46,7 +45,6 @@ interface AuthViewProps {
     password: string;
   }) => Promise<void>;
   onResetPassword: (email: string) => Promise<void>;
-  onResendVerification: () => Promise<void>;
   onSaveProfile: (updates: {
     displayName: string;
     lawLevel: string;
@@ -86,7 +84,6 @@ const DAILY_GOAL_PRESETS = [15, 30, 45, 60, 90];
 
 export function AuthView({
   profile,
-  emailVerified,
   authError,
   authNotice = null,
   initialMode = "login",
@@ -97,7 +94,6 @@ export function AuthView({
   onCreateEmailAccount,
   onSignInEmail,
   onResetPassword,
-  onResendVerification,
   onSaveProfile,
   onSignOut,
   onDeleteAccount,

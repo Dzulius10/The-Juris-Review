@@ -256,7 +256,7 @@ export function AccountSuspendedScreen({
         </div>
 
         <p className="text-center text-[11px] text-neutral-500 leading-relaxed px-4">
-          While restricted, chats, discussions, calls, and AI tools remain locked for 8 hours.
+          While restricted, chats, discussions, and AI tools remain locked for 8 hours.
           Repeated violations across multiple weeks may result in permanent chamber removal.
         </p>
       </main>

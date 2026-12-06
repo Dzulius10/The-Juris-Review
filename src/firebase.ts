@@ -5,7 +5,6 @@ import {
   EmailAuthProvider,
   getAuth,
   reauthenticateWithCredential,
-  sendEmailVerification,
   sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signOut,
@@ -268,8 +267,6 @@ export async function createAccountWithEmail(input: {
       // Display name is also saved in Firestore profile below
     }
   }
-  // Best-effort verification email
-  void sendEmailVerification(credential.user).catch(() => {});
   return credential.user;
 }
 
@@ -287,12 +284,6 @@ export async function signInWithEmail(input: {
 
 export async function sendPasswordReset(email: string): Promise<void> {
   await sendPasswordResetEmail(auth, email.trim());
-}
-
-export async function sendVerificationToCurrentUser(): Promise<void> {
-  if (auth.currentUser) {
-    await sendEmailVerification(auth.currentUser);
-  }
 }
 
 export async function signOutAccount(): Promise<void> {
@@ -1010,6 +1001,10 @@ export function subscribeUserNotes(
   onData: (notes: MarginNote[]) => void,
   onError?: (err: Error) => void
 ): () => void {
+  if (!uid || !auth.currentUser) {
+    onData([]);
+    return () => {};
+  }
   const path = `users/${uid}/notes`;
   const q = query(collection(db, "users", uid, "notes"), orderBy("createdAt", "desc"));
   return onSnapshot(
@@ -1030,6 +1025,7 @@ export function subscribeUserNotes(
       onData(notes);
     },
     (error) => {
+      if (!auth.currentUser) return;
       if (onError) {
         onError(error);
       } else {
@@ -1077,7 +1073,10 @@ export async function saveUserNote(uid: string, note: MarginNote): Promise<void>
 
 async function deleteUserNoteDirect(uid: string, noteId: string): Promise<void> {
   const safeId = noteId.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 128);
-  await deleteDoc(doc(db, "users", uid, "notes", safeId));
+  const ref = doc(db, "users", uid, "notes", safeId);
+  const snap = await getDoc(ref);
+  if (!snap.exists()) return;
+  await deleteDoc(ref);
 }
 
 export async function deleteUserNote(uid: string, noteId: string): Promise<void> {
@@ -1104,6 +1103,10 @@ export function subscribeUserCustomArticles(
   onData: (articles: JournalArticle[]) => void,
   onError?: (err: Error) => void
 ): () => void {
+  if (!uid || !auth.currentUser) {
+    onData([]);
+    return () => {};
+  }
   const path = `users/${uid}/customArticles`;
   const q = query(
     collection(db, "users", uid, "customArticles"),
@@ -1138,6 +1141,7 @@ export function subscribeUserCustomArticles(
       onData(items);
     },
     (error) => {
+      if (!auth.currentUser) return;
       if (onError) {
         onError(error);
       } else {
@@ -1198,7 +1202,10 @@ async function deleteUserCustomArticleDirect(
   articleId: string
 ): Promise<void> {
   const safeId = articleId.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 128);
-  await deleteDoc(doc(db, "users", uid, "customArticles", safeId));
+  const ref = doc(db, "users", uid, "customArticles", safeId);
+  const snap = await getDoc(ref);
+  if (!snap.exists()) return;
+  await deleteDoc(ref);
 }
 
 export async function deleteUserCustomArticle(
@@ -1274,6 +1281,10 @@ export function subscribeUserAiChats(
   onData: (chats: AiChatSession[]) => void,
   onError?: (err: Error) => void
 ): () => void {
+  if (!uid || !auth.currentUser) {
+    onData([]);
+    return () => {};
+  }
   const path = `users/${uid}/aiChats`;
   const q = query(
     collection(db, "users", uid, "aiChats"),
@@ -1307,6 +1318,7 @@ export function subscribeUserAiChats(
       onData(items);
     },
     (error) => {
+      if (!auth.currentUser) return;
       if (onError) {
         onError(error);
       } else {
@@ -1385,7 +1397,10 @@ async function deleteUserAiChatDirect(
   chatId: string
 ): Promise<void> {
   const safeId = chatId.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 128);
-  await deleteDoc(doc(db, "users", uid, "aiChats", safeId));
+  const ref = doc(db, "users", uid, "aiChats", safeId);
+  const snap = await getDoc(ref);
+  if (!snap.exists()) return;
+  await deleteDoc(ref);
 }
 
 export async function deleteUserAiChat(
@@ -1414,6 +1429,10 @@ export function subscribeDiscussions(
   onData: (threads: DiscussionThread[]) => void,
   onError?: (err: Error) => void
 ): () => void {
+  if (!auth.currentUser) {
+    onData([]);
+    return () => {};
+  }
   const path = "discussions";
   const q = query(
     collection(db, "discussions"),
@@ -1456,6 +1475,7 @@ export function subscribeDiscussions(
       onData(threads);
     },
     (error) => {
+      if (!auth.currentUser) return;
       if (onError) {
         onError(error);
       } else {
@@ -1832,6 +1852,10 @@ export function subscribeDiscussionMessages(
   onError?: (err: Error) => void
 ): () => void {
   const safeId = discussionId.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 128);
+  if (!safeId || !auth.currentUser) {
+    onData([]);
+    return () => {};
+  }
   const path = `discussions/${safeId}/messages`;
   const q = query(
     collection(db, "discussions", safeId, "messages"),
@@ -1847,6 +1871,7 @@ export function subscribeDiscussionMessages(
       onData(items);
     },
     (error) => {
+      if (!auth.currentUser) return;
       if (onError) {
         onError(error);
       } else {
@@ -2004,6 +2029,10 @@ async function sendDiscussionReplyDirect(input: {
   );
 
   const threadRef = doc(db, "discussions", safeDiscId);
+  const threadSnap = await getDoc(threadRef);
+  if (!threadSnap.exists()) {
+    throw new Error("not-found: Discussion topic no longer exists.");
+  }
   const batch = writeBatch(db);
   const msgRef = doc(db, "discussions", safeDiscId, "messages", msgId);
   const msgPayload: Record<string, unknown> = {
@@ -2099,17 +2128,24 @@ export async function sendDiscussionReply(input: {
 
 async function deleteDiscussionThreadDirect(discussionId: string): Promise<void> {
   const safeId = discussionId.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 128);
-  await deleteDoc(doc(db, "discussions", safeId));
+  const ref = doc(db, "discussions", safeId);
+  const snap = await getDoc(ref);
+  if (!snap.exists()) return;
+  await deleteDoc(ref);
 }
 
 export async function deleteDiscussionThread(
   discussionId: string
 ): Promise<void> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) {
+    throw new Error("Please sign in to complete this action.");
+  }
   const safeId = discussionId.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 128);
   const path = `discussions/${safeId}`;
   return executeFirestoreWriteWithSync(
     {
-      uid: auth.currentUser?.uid ?? "",
+      uid,
       operation: "deleteDiscussionThread",
       path,
       label: "Delete discussion topic",
@@ -2131,13 +2167,22 @@ async function deleteDiscussionMessageDirect(
     .replace(/[^a-zA-Z0-9._-]/g, "_")
     .slice(0, 128);
   const safeMsgId = messageId.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 128);
-  await deleteDoc(doc(db, "discussions", safeDiscId, "messages", safeMsgId));
+  const threadSnap = await getDoc(doc(db, "discussions", safeDiscId));
+  if (!threadSnap.exists()) return;
+  const msgRef = doc(db, "discussions", safeDiscId, "messages", safeMsgId);
+  const msgSnap = await getDoc(msgRef);
+  if (!msgSnap.exists()) return;
+  await deleteDoc(msgRef);
 }
 
 export async function deleteDiscussionMessage(
   discussionId: string,
   messageId: string
 ): Promise<void> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) {
+    throw new Error("Please sign in to complete this action.");
+  }
   const safeDiscId = discussionId
     .replace(/[^a-zA-Z0-9._-]/g, "_")
     .slice(0, 128);
@@ -2145,7 +2190,7 @@ export async function deleteDiscussionMessage(
   const path = `discussions/${safeDiscId}/messages/${safeMsgId}`;
   return executeFirestoreWriteWithSync(
     {
-      uid: auth.currentUser?.uid ?? "",
+      uid,
       operation: "deleteDiscussionMessage",
       path,
       label: "Delete discussion message",
@@ -2163,6 +2208,10 @@ export function subscribeRoleGrants(
   onData: (entries: RoleGrantEntry[]) => void,
   onError?: (err: Error) => void
 ): () => void {
+  if (!auth.currentUser) {
+    onData([]);
+    return () => {};
+  }
   const path = "roleGrants";
   const q = query(
     collection(db, "roleGrants"),
@@ -2191,6 +2240,7 @@ export function subscribeRoleGrants(
       onData(items);
     },
     (error) => {
+      if (!auth.currentUser) return;
       if (onError) {
         onError(error);
       } else {
@@ -2205,7 +2255,7 @@ export function subscribeOwnRoleGrant(
   onGrantChange: (grant: { role: "member" | "founder"; grantId: string } | null) => void
 ): () => void {
   const cleanEmail = email.trim().toLowerCase();
-  if (!cleanEmail || BOOTSTRAP_FOUNDER_EMAILS.has(cleanEmail)) {
+  if (!cleanEmail || !auth.currentUser || BOOTSTRAP_FOUNDER_EMAILS.has(cleanEmail)) {
     return () => {};
   }
   let cancelled = false;
@@ -2213,7 +2263,7 @@ export function subscribeOwnRoleGrant(
 
   void emailToGrantId(cleanEmail)
     .then((grantId) => {
-      if (cancelled) return;
+      if (cancelled || !auth.currentUser) return;
       const grantRef = doc(db, "roleGrants", grantId);
       unsubSnap = onSnapshot(
         grantRef,
@@ -2334,15 +2384,22 @@ export async function upsertRoleGrant(input: {
 
 async function deleteRoleGrantDirect(grantId: string): Promise<void> {
   const safeId = grantId.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 128);
-  await deleteDoc(doc(db, "roleGrants", safeId));
+  const ref = doc(db, "roleGrants", safeId);
+  const snap = await getDoc(ref);
+  if (!snap.exists()) return;
+  await deleteDoc(ref);
 }
 
 export async function deleteRoleGrant(grantId: string): Promise<void> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) {
+    throw new Error("Please sign in to complete this action.");
+  }
   const safeId = grantId.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 128);
   const path = `roleGrants/${safeId}`;
   return executeFirestoreWriteWithSync(
     {
-      uid: auth.currentUser?.uid ?? "",
+      uid,
       operation: "deleteRoleGrant",
       path,
       label: "Remove confirmed Gmail entry",
@@ -2360,6 +2417,10 @@ export function subscribeFounderNotices(
   onData: (notices: FounderNotice[]) => void,
   onError?: (err: Error) => void
 ): () => void {
+  if (!auth.currentUser) {
+    onData([]);
+    return () => {};
+  }
   const path = "founderNotices";
   const q = query(
     collection(db, "founderNotices"),
@@ -2403,6 +2464,7 @@ export function subscribeFounderNotices(
       onData(items);
     },
     (error) => {
+      if (!auth.currentUser) return;
       if (onError) {
         onError(error);
       } else {
@@ -2508,6 +2570,10 @@ export async function updateFounderNotice(input: {
   image?: string;
   imageCaption?: string;
 }): Promise<void> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) {
+    throw new Error("Please sign in to complete this action.");
+  }
   const safeId = input.noticeId.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 128);
   const path = `founderNotices/${safeId}`;
   const cleanImage = sanitizeNoticeImageUrl(input.image || "");
@@ -2522,7 +2588,7 @@ export async function updateFounderNotice(input: {
   };
   return executeFirestoreWriteWithSync(
     {
-      uid: auth.currentUser?.uid ?? "",
+      uid,
       operation: "updateFounderNotice",
       path,
       label: `Update founder directive: ${input.title.slice(0, 32)}`,
@@ -2538,15 +2604,22 @@ export async function updateFounderNotice(input: {
 
 async function deleteFounderNoticeDirect(noticeId: string): Promise<void> {
   const safeId = noticeId.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 128);
-  await deleteDoc(doc(db, "founderNotices", safeId));
+  const ref = doc(db, "founderNotices", safeId);
+  const snap = await getDoc(ref);
+  if (!snap.exists()) return;
+  await deleteDoc(ref);
 }
 
 export async function deleteFounderNotice(noticeId: string): Promise<void> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) {
+    throw new Error("Please sign in to complete this action.");
+  }
   const safeId = noticeId.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 128);
   const path = `founderNotices/${safeId}`;
   return executeFirestoreWriteWithSync(
     {
-      uid: auth.currentUser?.uid ?? "",
+      uid,
       operation: "deleteFounderNotice",
       path,
       label: "Delete founder directive",
@@ -2954,27 +3027,13 @@ export async function markEssaySharedPlatform(
   articleId: string,
   platformId: string
 ): Promise<void> {
+  if (!auth.currentUser) return;
   const safeId = articleId.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 128);
   const cleanPlatform = platformId.trim().toLowerCase().slice(0, 40);
   if (!cleanPlatform || !safeId) return;
 
   try {
-    await executeFirestoreWriteWithSync(
-      {
-        uid: auth.currentUser?.uid ?? "",
-        operation: "markEssaySharedPlatform",
-        path: `publishedArticles/${safeId}`,
-        label: `Record social share (${cleanPlatform})`,
-        dedupeKey: `share_essay:${safeId}:${cleanPlatform}`,
-        mergeStrategy: "replace",
-        payload: { articleId: safeId, platformId: cleanPlatform },
-      },
-      () => markEssaySharedPlatformDirect(safeId, cleanPlatform),
-      undefined,
-      (err) => {
-        throw err;
-      }
-    );
+    await markEssaySharedPlatformDirect(safeId, cleanPlatform);
   } catch {
     // Non-owners/readers sharing an essay should still complete the social post cleanly
   }
@@ -2982,15 +3041,22 @@ export async function markEssaySharedPlatform(
 
 async function deletePublishedEssayDirect(articleId: string): Promise<void> {
   const safeId = articleId.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 128);
-  await deleteDoc(doc(db, "publishedArticles", safeId));
+  const ref = doc(db, "publishedArticles", safeId);
+  const snap = await getDoc(ref);
+  if (!snap.exists()) return;
+  await deleteDoc(ref);
 }
 
 export async function deletePublishedEssay(articleId: string): Promise<void> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) {
+    throw new Error("Please sign in to complete this action.");
+  }
   const safeId = articleId.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 128);
   const path = `publishedArticles/${safeId}`;
   return executeFirestoreWriteWithSync(
     {
-      uid: auth.currentUser?.uid ?? "",
+      uid,
       operation: "deletePublishedEssay",
       path,
       label: "Delete published essay",
@@ -3231,6 +3297,10 @@ export function subscribeUserEssaySubmissions(
   onData: (submissions: EssaySubmission[]) => void,
   onError?: (err: Error) => void
 ): () => void {
+  if (!uid || !auth.currentUser) {
+    onData([]);
+    return () => {};
+  }
   const path = "essaySubmissions";
   const q = query(
     collection(db, "essaySubmissions"),
@@ -3248,6 +3318,7 @@ export function subscribeUserEssaySubmissions(
       onData(items);
     },
     (error) => {
+      if (!auth.currentUser) return;
       if (onError) {
         onError(error);
       } else {
@@ -3261,6 +3332,10 @@ export function subscribeAllEssaySubmissions(
   onData: (submissions: EssaySubmission[]) => void,
   onError?: (err: Error) => void
 ): () => void {
+  if (!auth.currentUser) {
+    onData([]);
+    return () => {};
+  }
   const path = "essaySubmissions";
   const q = query(
     collection(db, "essaySubmissions"),
@@ -3276,6 +3351,7 @@ export function subscribeAllEssaySubmissions(
       onData(items);
     },
     (error) => {
+      if (!auth.currentUser) return;
       if (onError) {
         onError(error);
       } else {
@@ -3294,6 +3370,18 @@ async function approveEssaySubmissionDirect(input: {
   reviewNote?: string;
 }): Promise<string> {
   const { articleId, publishedDate, submission, founderProfile } = input;
+  const subRef = doc(db, "essaySubmissions", submission.id);
+  const subSnap = await getDoc(subRef);
+  if (!subSnap.exists()) {
+    throw new Error("not-found: Essay submission no longer exists.");
+  }
+  const subData = subSnap.data() as Record<string, unknown>;
+  if (subData.status === "approved") {
+    return String(subData.publishedArticleId || articleId);
+  }
+  if (subData.status !== "pending") {
+    throw new Error("not-found: Essay submission was already reviewed.");
+  }
   const cleanRawText = clampString(submission.rawText, submission.title, 60000);
   const { readTimeMinutes, fallbackAbstract } = parseRawBodyToSections(
     cleanRawText,
@@ -3425,12 +3513,17 @@ async function declineEssaySubmissionDirect(input: {
   reviewNote?: string;
 }): Promise<void> {
   const safeId = input.submissionId.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 128);
+  const subRef = doc(db, "essaySubmissions", safeId);
+  const subSnap = await getDoc(subRef);
+  if (!subSnap.exists() || subSnap.data()?.status !== "pending") {
+    return;
+  }
   const founderName = clampString(
     input.founderProfile.displayName,
     "TJR Founder",
     80
   );
-  await updateDoc(doc(db, "essaySubmissions", safeId), {
+  await updateDoc(subRef, {
     status: "declined",
     reviewedByUid: input.founderProfile.uid,
     reviewedByName: founderName,
@@ -3468,15 +3561,22 @@ export async function declineEssaySubmission(input: {
 
 async function deleteEssaySubmissionDirect(submissionId: string): Promise<void> {
   const safeId = submissionId.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 128);
-  await deleteDoc(doc(db, "essaySubmissions", safeId));
+  const ref = doc(db, "essaySubmissions", safeId);
+  const snap = await getDoc(ref);
+  if (!snap.exists()) return;
+  await deleteDoc(ref);
 }
 
 export async function deleteEssaySubmission(submissionId: string): Promise<void> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) {
+    throw new Error("Please sign in to complete this action.");
+  }
   const safeId = submissionId.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 128);
   const path = `essaySubmissions/${safeId}`;
   return executeFirestoreWriteWithSync(
     {
-      uid: auth.currentUser?.uid ?? "",
+      uid,
       operation: "deleteEssaySubmission",
       path,
       label: "Delete essay submission",
@@ -3660,6 +3760,10 @@ export function subscribeMemberDirectory(
   onData: (members: MemberDirectoryEntry[]) => void,
   onError?: (err: Error) => void
 ): () => void {
+  if (!auth.currentUser) {
+    onData([]);
+    return () => {};
+  }
   const path = "memberDirectory";
   const q = query(
     collection(db, "memberDirectory"),
@@ -3702,6 +3806,7 @@ export function subscribeMemberDirectory(
       onData(entries);
     },
     (error) => {
+      if (!auth.currentUser) return;
       if (onError) {
         onError(error);
       } else {
@@ -3715,6 +3820,10 @@ export function subscribeAllUsersForFounder(
   onData: (users: AppUserDirectoryEntry[]) => void,
   onError?: (err: Error) => void
 ): () => void {
+  if (!auth.currentUser) {
+    onData([]);
+    return () => {};
+  }
   const path = "users";
   // Query without server-side createdAt orderBy so newly registered users appear immediately even before serverTimestamp resolves.
   const q = query(collection(db, "users"), limit(250));
@@ -3779,6 +3888,7 @@ export function subscribeAllUsersForFounder(
       onData(entries);
     },
     (error) => {
+      if (!auth.currentUser) return;
       if (onError) {
         onError(error);
       } else {
@@ -3918,6 +4028,10 @@ export function subscribePrivateDiscussions(
   onData: (chats: PrivateDiscussionThread[]) => void,
   onError?: (err: Error) => void
 ): () => void {
+  if (!uid || !auth.currentUser) {
+    onData([]);
+    return () => {};
+  }
   const path = "privateDiscussions";
   const q = query(
     collection(db, "privateDiscussions"),
@@ -3984,6 +4098,7 @@ export function subscribePrivateDiscussions(
       onData(chats);
     },
     (error) => {
+      if (!auth.currentUser) return;
       if (onError) {
         onError(error);
       } else {
@@ -3999,6 +4114,10 @@ export function subscribePrivateMessages(
   onError?: (err: Error) => void
 ): () => void {
   const safeId = chatId.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 128);
+  if (!safeId || !auth.currentUser) {
+    onData([]);
+    return () => {};
+  }
   const path = `privateDiscussions/${safeId}/messages`;
   const q = query(
     collection(db, "privateDiscussions", safeId, "messages"),
@@ -4014,6 +4133,7 @@ export function subscribePrivateMessages(
       onData(items);
     },
     (error) => {
+      if (!auth.currentUser) return;
       if (onError) {
         onError(error);
       } else {
@@ -4055,6 +4175,10 @@ async function sendPrivateReplyDirect(input: {
   );
 
   const threadRef = doc(db, "privateDiscussions", safeChatId);
+  const threadSnap = await getDoc(threadRef);
+  if (!threadSnap.exists()) {
+    throw new Error("not-found: Private discussion no longer exists.");
+  }
   const batch = writeBatch(db);
   const msgRef = doc(db, "privateDiscussions", safeChatId, "messages", msgId);
   const msgPayload: Record<string, unknown> = {
@@ -4148,15 +4272,22 @@ export async function sendPrivateReply(input: {
 
 async function deletePrivateDiscussionDirect(chatId: string): Promise<void> {
   const safeId = chatId.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 128);
-  await deleteDoc(doc(db, "privateDiscussions", safeId));
+  const ref = doc(db, "privateDiscussions", safeId);
+  const snap = await getDoc(ref);
+  if (!snap.exists()) return;
+  await deleteDoc(ref);
 }
 
 export async function deletePrivateDiscussion(chatId: string): Promise<void> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) {
+    throw new Error("Please sign in to complete this action.");
+  }
   const safeId = chatId.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 128);
   const path = `privateDiscussions/${safeId}`;
   return executeFirestoreWriteWithSync(
     {
-      uid: auth.currentUser?.uid ?? "",
+      uid,
       operation: "deletePrivateDiscussion",
       path,
       label: "Delete private chat",
@@ -4176,19 +4307,28 @@ async function deletePrivateMessageDirect(
 ): Promise<void> {
   const safeChatId = chatId.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 128);
   const safeMsgId = messageId.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 128);
-  await deleteDoc(doc(db, "privateDiscussions", safeChatId, "messages", safeMsgId));
+  const chatSnap = await getDoc(doc(db, "privateDiscussions", safeChatId));
+  if (!chatSnap.exists()) return;
+  const msgRef = doc(db, "privateDiscussions", safeChatId, "messages", safeMsgId);
+  const msgSnap = await getDoc(msgRef);
+  if (!msgSnap.exists()) return;
+  await deleteDoc(msgRef);
 }
 
 export async function deletePrivateMessage(
   chatId: string,
   messageId: string
 ): Promise<void> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) {
+    throw new Error("Please sign in to complete this action.");
+  }
   const safeChatId = chatId.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 128);
   const safeMsgId = messageId.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 128);
   const path = `privateDiscussions/${safeChatId}/messages/${safeMsgId}`;
   return executeFirestoreWriteWithSync(
     {
-      uid: auth.currentUser?.uid ?? "",
+      uid,
       operation: "deletePrivateMessage",
       path,
       label: "Delete private message",
@@ -4210,6 +4350,10 @@ export function subscribeChamberRooms(
   onData: (rooms: ChamberRoomThread[]) => void,
   onError?: (err: Error) => void
 ): () => void {
+  if (!auth.currentUser) {
+    onData([]);
+    return () => {};
+  }
   const path = "chamberRooms";
   const q = query(
     collection(db, "chamberRooms"),
@@ -4280,6 +4424,7 @@ export function subscribeChamberRooms(
       onData(rooms);
     },
     (error) => {
+      if (!auth.currentUser) return;
       if (onError) {
         onError(error);
       } else {
@@ -4548,6 +4693,10 @@ export function subscribeChamberMessages(
   onError?: (err: Error) => void
 ): () => void {
   const safeId = roomId.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 128);
+  if (!safeId || !auth.currentUser) {
+    onData([]);
+    return () => {};
+  }
   const path = `chamberRooms/${safeId}/messages`;
   const q = query(
     collection(db, "chamberRooms", safeId, "messages"),
@@ -4568,6 +4717,7 @@ export function subscribeChamberMessages(
       onData(items);
     },
     (error) => {
+      if (!auth.currentUser) return;
       if (onError) {
         onError(error);
       } else {
@@ -4609,6 +4759,10 @@ async function sendChamberReplyDirect(input: {
   );
 
   const threadRef = doc(db, "chamberRooms", safeRoomId);
+  const threadSnap = await getDoc(threadRef);
+  if (!threadSnap.exists()) {
+    throw new Error("not-found: Chamber room no longer exists.");
+  }
   const batch = writeBatch(db);
   const msgRef = doc(db, "chamberRooms", safeRoomId, "messages", msgId);
   const msgPayload: Record<string, unknown> = {
@@ -4702,15 +4856,22 @@ export async function sendChamberReply(input: {
 
 async function deleteChamberRoomDirect(roomId: string): Promise<void> {
   const safeId = roomId.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 128);
-  await deleteDoc(doc(db, "chamberRooms", safeId));
+  const ref = doc(db, "chamberRooms", safeId);
+  const snap = await getDoc(ref);
+  if (!snap.exists()) return;
+  await deleteDoc(ref);
 }
 
 export async function deleteChamberRoom(roomId: string): Promise<void> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) {
+    throw new Error("Please sign in to complete this action.");
+  }
   const safeId = roomId.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 128);
   const path = `chamberRooms/${safeId}`;
   return executeFirestoreWriteWithSync(
     {
-      uid: auth.currentUser?.uid ?? "",
+      uid,
       operation: "deleteChamberRoom",
       path,
       label: "Delete chamber room",
@@ -4730,19 +4891,28 @@ async function deleteChamberMessageDirect(
 ): Promise<void> {
   const safeRoomId = roomId.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 128);
   const safeMsgId = messageId.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 128);
-  await deleteDoc(doc(db, "chamberRooms", safeRoomId, "messages", safeMsgId));
+  const roomSnap = await getDoc(doc(db, "chamberRooms", safeRoomId));
+  if (!roomSnap.exists()) return;
+  const msgRef = doc(db, "chamberRooms", safeRoomId, "messages", safeMsgId);
+  const msgSnap = await getDoc(msgRef);
+  if (!msgSnap.exists()) return;
+  await deleteDoc(msgRef);
 }
 
 export async function deleteChamberMessage(
   roomId: string,
   messageId: string
 ): Promise<void> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) {
+    throw new Error("Please sign in to complete this action.");
+  }
   const safeRoomId = roomId.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 128);
   const safeMsgId = messageId.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 128);
   const path = `chamberRooms/${safeRoomId}/messages/${safeMsgId}`;
   return executeFirestoreWriteWithSync(
     {
-      uid: auth.currentUser?.uid ?? "",
+      uid,
       operation: "deleteChamberMessage",
       path,
       label: "Delete chamber message",
@@ -5313,6 +5483,10 @@ export function subscribeUserFlashcards(
   onData: (cards: Flashcard[]) => void,
   onError?: (err: Error) => void
 ): () => void {
+  if (!uid || !auth.currentUser) {
+    onData([]);
+    return () => {};
+  }
   const path = `users/${uid}/flashcards`;
   const q = query(
     collection(db, "users", uid, "flashcards"),
@@ -5360,6 +5534,7 @@ export function subscribeUserFlashcards(
       onData(items);
     },
     (error) => {
+      if (!auth.currentUser) return;
       if (onError) {
         onError(error);
       } else {
@@ -5449,7 +5624,10 @@ async function deleteUserFlashcardDirect(
   cardId: string
 ): Promise<void> {
   const safeId = cardId.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 128);
-  await deleteDoc(doc(db, "users", uid, "flashcards", safeId));
+  const ref = doc(db, "users", uid, "flashcards", safeId);
+  const snap = await getDoc(ref);
+  if (!snap.exists()) return;
+  await deleteDoc(ref);
 }
 
 export async function deleteUserFlashcard(
@@ -5766,6 +5944,10 @@ export function subscribeAllUserModerations(
   onData: (records: Record<string, UserModerationStatus>) => void,
   onError?: (err: Error) => void
 ): () => void {
+  if (!auth.currentUser) {
+    onData({});
+    return () => {};
+  }
   const q = query(collection(db, "userModeration"), limit(300));
   return onSnapshot(
     q,
@@ -5800,6 +5982,7 @@ export function subscribeAllUserModerations(
       onData(map);
     },
     (error) => {
+      if (!auth.currentUser) return;
       if (onError) onError(error);
     }
   );
@@ -5917,6 +6100,10 @@ export function subscribeChamberUpdates(
   onError?: (err: Error) => void
 ): () => void {
   const safeRoomId = roomId.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 128);
+  if (!safeRoomId || !auth.currentUser) {
+    onData([]);
+    return () => {};
+  }
   const path = `chamberRooms/${safeRoomId}/updates`;
   const q = query(
     collection(db, "chamberRooms", safeRoomId, "updates"),
@@ -5959,6 +6146,7 @@ export function subscribeChamberUpdates(
       onData(items);
     },
     (error) => {
+      if (!auth.currentUser) return;
       if (onError) onError(error);
       else handleFirestoreError(error, OperationType.LIST, path);
     }
@@ -6006,9 +6194,13 @@ export async function deleteChamberUpdate(input: {
   roomId: string;
   updateId: string;
 }): Promise<void> {
+  if (!auth.currentUser) return;
   const safeRoomId = input.roomId.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 128);
   const safeUpdateId = input.updateId.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 128);
-  await deleteDoc(doc(db, "chamberRooms", safeRoomId, "updates", safeUpdateId));
+  const ref = doc(db, "chamberRooms", safeRoomId, "updates", safeUpdateId);
+  const snap = await getDoc(ref);
+  if (!snap.exists()) return;
+  await deleteDoc(ref);
 }
 
 registerSyncRuntimeHandlers({

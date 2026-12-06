@@ -7,17 +7,11 @@ import {
   BookOpenText,
   BookA,
   Check,
-  CheckCircle2,
-  Copy,
   Download,
   ExternalLink,
-  Flame,
   Forward,
   Highlighter,
   Layers,
-  Lightbulb,
-  Link2,
-  ListPlus,
   Loader2,
   Maximize2,
   MessageSquareText,
@@ -460,9 +454,13 @@ export function ReaderView({
   }, [article.id, highlightQuote]);
 
 
+  const dictionaryLookupIdRef = useRef(0);
+
   const lookupWord = useCallback(async (query: string) => {
     const raw = query.trim().replace(/^[^a-zA-Z0-9]+|[^a-zA-Z0-9]+$/g, "");
     if (!raw) return;
+
+    const lookupId = ++dictionaryLookupIdRef.current;
 
     setDictionaryWord(raw);
     setDictionaryInput(raw);
@@ -471,11 +469,16 @@ export function ReaderView({
     setDictionaryError(null);
     setDictionaryEntry(null);
 
-    // 1. Try Free Dictionary API
+    // 1. Try Free Dictionary API with a short timeout so fallback stays snappy
     try {
-      const res = await fetch(`https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(raw.toLowerCase())}`);
+      const res = await fetch(
+        `https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(raw.toLowerCase())}`,
+        { signal: AbortSignal.timeout(4500) }
+      );
+      if (lookupId !== dictionaryLookupIdRef.current) return;
       if (res.ok) {
         const data = await res.json();
+        if (lookupId !== dictionaryLookupIdRef.current) return;
         if (Array.isArray(data) && data.length > 0) {
           const item = data[0];
           const audio = item.phonetics?.find((p: { audio?: string }) => p.audio && p.audio.trim().length > 0)?.audio;
@@ -501,38 +504,72 @@ export function ReaderView({
         }
       }
     } catch {
-      // Fallback to AI
+      // Fallback to AI lexicon assistant
     }
 
-    // 2. Fallback to AI explain for Latin legal maxims, historical phrases, and specialized jurisprudence
+    if (lookupId !== dictionaryLookupIdRef.current) return;
+
+    // 2. Fallback to AI explain for Latin legal maxims, historical phrases, and specialized terms
     try {
       const aiRes = await fetchWithNetworkRetry("/api/ai/explain", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          text: raw,
-          context: `You are the Juris Review Lexicon Assistant. Define "${raw}" clearly for a general reader and legal scholar. Provide: 1) Part of speech or Latin origin if applicable, 2) Clear concise definition, 3) Real-world or legal illustrative example.`,
+          selection: raw,
+          articleTitle: article.title,
+          articleCitation: "The Juris Review Quick Dictionary",
+          articleExcerpt: `Define "${raw}" clearly in plain English for both general readers and law students, noting ordinary meaning, legal usage, or Latin origin if applicable.`,
         }),
       });
 
+      if (lookupId !== dictionaryLookupIdRef.current) return;
+
       if (aiRes.ok) {
-        const json = await aiRes.json();
-        const text = json.simplifiedText || json.result || json.summary || "";
-        const parts = text.split("\n\n").filter(Boolean);
-        const def = parts[0] || text;
-        const ex = parts.length > 1 ? parts.slice(1).join(" ") : undefined;
+        const json = (await aiRes.json()) as {
+          explanation?: string;
+          doctrinalSignificance?: string;
+          keyTerms?: Array<{ term?: string; definition?: string }>;
+          simplifiedText?: string;
+          result?: string;
+          summary?: string;
+        };
+        const mainDef = (
+          json.explanation ||
+          json.simplifiedText ||
+          json.result ||
+          json.summary ||
+          ""
+        ).trim();
+
+        if (!mainDef) {
+          setDictionaryError(`Could not find a definition for "${raw}". Try another word or phrase.`);
+          return;
+        }
+
+        const extraDefs: DictionaryMeaning["definitions"] = (
+          Array.isArray(json.keyTerms) ? json.keyTerms : []
+        )
+          .filter((kt) => kt && (kt.term?.trim() || kt.definition?.trim()))
+          .slice(0, 3)
+          .map((kt) => ({
+            definition:
+              kt.term?.trim() && kt.definition?.trim()
+                ? `${kt.term.trim()}: ${kt.definition.trim()}`
+                : (kt.definition || kt.term || "").trim(),
+          }));
 
         setDictionaryEntry({
           word: raw,
           phonetic: "Lexicon & Jurisprudence",
           meanings: [
             {
-              partOfSpeech: "legal & literary term",
+              partOfSpeech: "definition & context",
               definitions: [
                 {
-                  definition: def,
-                  example: ex,
+                  definition: mainDef,
+                  example: json.doctrinalSignificance?.trim() || undefined,
                 },
+                ...extraDefs,
               ],
             },
           ],
@@ -542,11 +579,15 @@ export function ReaderView({
         setDictionaryError(`Could not find a definition for "${raw}". Try another word or phrase.`);
       }
     } catch {
-      setDictionaryError("Dictionary lookup failed. Please check your connection.");
+      if (lookupId === dictionaryLookupIdRef.current) {
+        setDictionaryError("Dictionary lookup failed. Please check your connection.");
+      }
     } finally {
-      setDictionaryLoading(false);
+      if (lookupId === dictionaryLookupIdRef.current) {
+        setDictionaryLoading(false);
+      }
     }
-  }, []);
+  }, [article.title]);
 
   const playWordAudio = useCallback((word: string, audioUrl?: string) => {
     if (audioUrl) {
@@ -587,18 +628,18 @@ export function ReaderView({
     if (target) {
       void lookupWord(target);
     } else {
-      setDictionaryOpen(true);
+      dictionaryLookupIdRef.current += 1;
+      setDictionaryWord("");
       setDictionaryInput("");
+      setDictionaryEntry(null);
       setDictionaryError(null);
-      if (!dictionaryEntry) {
-        void lookupWord(article.column || "Jurisprudence");
-      }
+      setDictionaryLoading(false);
+      setDictionaryOpen(true);
     }
-  }, [lookupWord, dictionaryEntry, article.column]);
+  }, [lookupWord]);
 
   const authorProfile = getAuthorProfile(article.author, article);
   const discussionPrompts = generateEssayDiscussionPrompts(article);
-  const isMarkedRead = readingProgressPct >= 95;
 
   useEffect(() => {
     if (focusMode) {
@@ -1184,6 +1225,19 @@ export function ReaderView({
 
             {!focusMode && (
               <>
+                {onOpenSendToDiscussion && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenSendToDiscussion()}
+                    aria-label="Send essay to discussion"
+                    title="Send to Discussion"
+                    className="hidden xl:inline-flex min-h-[38px] px-3.5 rounded-full bg-white text-black hover:bg-neutral-200 text-xs font-semibold items-center justify-center gap-1.5 cursor-pointer shrink-0 whitespace-nowrap active:scale-[0.97] transition-all"
+                  >
+                    <Forward className="w-3.5 h-3.5 shrink-0" />
+                    <span>Send to Discussion</span>
+                  </button>
+                )}
+
                 <button
                   type="button"
                   onClick={() => handleOpenDictionary()}
@@ -1283,7 +1337,7 @@ export function ReaderView({
                 }}
                 aria-expanded={showMobileTools}
                 aria-label="More reader tools"
-                title="Focus, Print, Endorse & Text Size"
+                title="Send to Discussion, Dictionary, Focus, Print, Endorse & Text Size"
                 className="xl:hidden min-w-[38px] min-h-[38px] rounded-full border border-neutral-800 text-neutral-200 hover:border-white inline-flex items-center justify-center cursor-pointer shrink-0 active:scale-[0.97] transition-all"
               >
                 <MoreHorizontal className="w-4 h-4" />
@@ -1295,17 +1349,31 @@ export function ReaderView({
               <div className="xl:hidden absolute right-0 top-12 w-60 bg-neutral-950 border border-neutral-700 rounded-xl shadow-2xl p-3 z-40 space-y-2.5">
                 <div className="flex items-center justify-between pb-1.5 border-b border-neutral-800">
                   <span className="text-[11px] font-mono uppercase tracking-wider text-neutral-400">
-                    Reader Tools
+                    Reading Tools
                   </span>
                   <button
                     type="button"
                     onClick={() => setShowMobileTools(false)}
-                    aria-label="Close reader tools"
+                    aria-label="Close reading tools"
                     className="p-1 text-neutral-400 hover:text-white cursor-pointer"
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>
                 </div>
+
+                {onOpenSendToDiscussion && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowMobileTools(false);
+                      onOpenSendToDiscussion();
+                    }}
+                    className="w-full px-3 py-2 rounded-lg bg-white text-black text-xs font-semibold hover:bg-neutral-200 flex items-center gap-2 cursor-pointer transition-all"
+                  >
+                    <Forward className="w-3.5 h-3.5" />
+                    <span>Send to Discussion</span>
+                  </button>
+                )}
 
                 <button
                   type="button"
@@ -2601,13 +2669,15 @@ export function ReaderView({
               ) : dictionaryError ? (
                 <div className="py-8 text-center space-y-3">
                   <p className="text-sm text-neutral-300">{dictionaryError}</p>
-                  <button
-                    type="button"
-                    onClick={() => void lookupWord(dictionaryWord || dictionaryInput || "Jurisprudence")}
-                    className="px-4 py-1.5 rounded-full border border-neutral-700 hover:border-white text-xs text-white cursor-pointer"
-                  >
-                    Retry Lookup
-                  </button>
+                  {(dictionaryWord || dictionaryInput).trim() && (
+                    <button
+                      type="button"
+                      onClick={() => void lookupWord((dictionaryWord || dictionaryInput).trim())}
+                      className="px-4 py-1.5 rounded-full border border-neutral-700 hover:border-white text-xs text-white cursor-pointer"
+                    >
+                      Retry Lookup
+                    </button>
+                  )}
                 </div>
               ) : dictionaryEntry ? (
                 <div className="space-y-4">
@@ -2686,7 +2756,16 @@ export function ReaderView({
                     ))}
                   </div>
                 </div>
-              ) : null}
+              ) : (
+                <div className="py-10 text-center space-y-2">
+                  <p className="text-sm font-medium text-neutral-200">
+                    No word searched yet
+                  </p>
+                  <p className="text-xs text-neutral-400 max-w-xs mx-auto leading-relaxed">
+                    Type any word, legal term, or Latin maxim above—or highlight text inside an essay—to view its definition and pronunciation.
+                  </p>
+                </div>
+              )}
             </div>
 
             {/* Footer Quick Actions: Save as Flashcard or Note */}

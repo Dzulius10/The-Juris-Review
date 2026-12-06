@@ -176,6 +176,16 @@ function isIdempotentAlreadyDoneError(
     return true;
   }
   if (
+    (operation === "sendDiscussionReply" ||
+      operation === "sendPrivateReply" ||
+      operation === "sendChamberReply" ||
+      operation === "approveEssaySubmission" ||
+      operation === "declineEssaySubmission") &&
+    (msg.includes("not-found") || msg.includes("no document to update"))
+  ) {
+    return true;
+  }
+  if (
     (operation === "saveUserNote" ||
       operation === "saveUserCustomArticle" ||
       operation === "createDiscussionThread" ||
@@ -343,6 +353,45 @@ async function enqueueFallbackIndexedDb(
   return entry;
 }
 
+async function rescheduleFallbackIndexedDb(
+  id: string,
+  errorMessage: string
+): Promise<void> {
+  if (!id) return;
+  try {
+    const existing = await readFallbackQueue();
+    const target = existing.find((r) => r.id === id);
+    if (!target) return;
+    const attempts = (target.attempts || 0) + 1;
+    const backoffMs = Math.min(
+      60000,
+      1500 * Math.pow(2, Math.min(attempts - 1, 5))
+    );
+    const updated: PendingSyncEntry = {
+      ...target,
+      attempts,
+      lastAttemptAt: Date.now(),
+      nextRetryAt: Date.now() + backoffMs,
+      lastError: String(errorMessage || "Network unavailable").slice(0, 240),
+    };
+    const db = await openLocalSyncDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(SYNC_STORE_NAME, "readwrite");
+      tx.objectStore(SYNC_STORE_NAME).put(updated);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+    const nextItems = await readFallbackQueue();
+    emitStatus({
+      items: nextItems,
+      pendingCount: nextItems.length,
+      lastError: updated.lastError ?? null,
+    });
+  } catch {
+    // ignore fallback update failure
+  }
+}
+
 // ---------- Service Worker Messaging ----------
 
 async function resolveServiceWorkerTarget(): Promise<ServiceWorker | null> {
@@ -439,7 +488,12 @@ async function executeFlushBatch(
         if (typeof navigator !== "undefined" && !navigator.onLine) {
           break;
         }
-        if (item.uid && (!activeUid || item.uid !== activeUid)) {
+        // Purge corrupt legacy empty-uid entries or non-essential share-metric writes
+        if (!item.uid || item.operation === "markEssaySharedPlatform") {
+          ackedIds.push(item.id);
+          continue;
+        }
+        if (!activeUid || item.uid !== activeUid) {
           continue;
         }
 
@@ -450,7 +504,7 @@ async function executeFlushBatch(
             new Promise<never>((_, reject) => {
               itemTimeoutId = setTimeout(
                 () => reject(new Error("TJR_SYNC_TIMEOUT")),
-                12000
+                18000
               );
             }),
           ]);
@@ -476,11 +530,7 @@ async function executeFlushBatch(
               error: errMsg,
             });
             if (!swAck) {
-              // Fallback IndexedDB update if SW unavailable
-              await enqueueFallbackIndexedDb({
-                ...item,
-                id: item.id,
-              }).catch(() => {});
+              await rescheduleFallbackIndexedDb(item.id, errMsg);
             }
           }
         } finally {
@@ -554,6 +604,9 @@ export async function refreshSyncStatus(): Promise<BackgroundSyncStatus> {
 export async function enqueuePendingWrite(
   entry: EnqueueWriteInput
 ): Promise<PendingSyncEntry> {
+  if (!entry.uid || !entry.uid.trim()) {
+    throw new Error("Please sign in before saving cloud changes.");
+  }
   initBackgroundSyncBridge();
   const res = await sendSwMessage<{ ok?: boolean; entry?: PendingSyncEntry }>({
     type: "TJR_SYNC_ENQUEUE",
@@ -660,7 +713,7 @@ export async function executeFirestoreWriteWithSync<T>(
   optimisticResult: T,
   onNonConnectivityError: (err: unknown) => never
 ): Promise<T> {
-  const { timeoutMs = 8500, ...queueInput } = descriptor;
+  const { timeoutMs = 18000, ...queueInput } = descriptor;
 
   if (typeof navigator !== "undefined" && !navigator.onLine) {
     await enqueuePendingWrite(queueInput);
